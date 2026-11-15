@@ -1,0 +1,336 @@
+<title>위성 촬영 순서 최적화</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=Space+Grotesk:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: mission-report column on deep orbital black; full-bleed photo plates between numbered report sections. Single dark theme by design (space photography). */
+:root{
+  --bg:#080C11; --panel:#101821; --panel-2:#16212C; --ink:#E8EEF3; --muted:#9AA9B6; --line:#24313D;
+  --accent:#6FB1FF; --signal:#FFB547; --ok:#4FD1A0; --bad:#FF7A70;
+  --f-display:"Space Grotesk","IBM Plex Sans KR",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans KR",system-ui,-apple-system,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--ink)}
+body{font-family:var(--f-body);font-size:16px;line-height:1.8;padding-block:0 72px}
+.pad{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:880px;margin:0 auto}
+a{color:var(--accent)}
+/* hero */
+.hero{position:relative;min-height:520px;display:flex;align-items:flex-end;background:#000 url(img/hero-orbit.jpg) center 30%/cover no-repeat}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,12,17,.1) 0%,rgba(8,12,17,.55) 55%,var(--bg) 100%)}
+.hero .wrap{position:relative;z-index:1;padding-block:120px 36px;width:100%}
+.kicker{font-family:var(--f-mono);font-size:12px;letter-spacing:.1em;color:var(--signal);text-transform:uppercase}
+h1{font-family:var(--f-display);font-weight:700;font-size:clamp(30px,5.4vw,50px);line-height:1.15;margin:10px 0 14px;text-wrap:balance;max-width:20ch}
+.lede{font-size:18px;color:#C9D4DD;max-width:60ch;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:18px;font-family:var(--f-mono);font-size:12px;color:var(--muted)}
+/* abstract */
+.abstract{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-top:28px}
+.abstract h2{font-size:14px;font-family:var(--f-mono);color:var(--muted);letter-spacing:.08em;margin:0 0 6px;font-weight:500}
+.abstract p{margin:0;max-width:none}
+.toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:16px;font-size:14px}
+.toc a{color:var(--muted);text-decoration:none}.toc a:hover{color:var(--ink)}
+/* sections */
+section{padding-block:48px 8px}
+.num{font-family:var(--f-mono);font-size:13px;color:var(--signal)}
+h2.sh{font-family:var(--f-display);font-size:clamp(22px,3.4vw,28px);margin:4px 0 14px;text-wrap:balance}
+h3{font-size:17px;margin:0 0 6px;font-weight:500}
+p{max-width:68ch}
+.muted{color:var(--muted)}
+.cap{font-size:13px;color:var(--muted);margin-top:8px;max-width:none}
+.cap b{color:var(--ink);font-weight:500}
+/* photo plate */
+.plate{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);margin:18px 0;background:#000}
+.plate img{display:block;width:100%;height:auto}
+.plate .tag{position:absolute;left:12px;top:12px;font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;background:rgba(8,12,17,.75);color:var(--ink);padding:4px 8px;border-radius:6px}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;align-items:start;margin:18px 0}
+.split > *{min-width:0}
+.split .plate{margin:0}
+/* sim */
+.sim{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:20px 0}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;font-size:14px}
+button{font:inherit;font-size:14px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel-2);color:var(--ink);cursor:pointer}
+button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--signal)}
+.simgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px}
+@media (max-width:700px){.simgrid{grid-template-columns:1fr}}
+.stage{position:relative;border-radius:8px;overflow:hidden;aspect-ratio:1/1;max-width:100%;background:#000}
+.stage img,.stage svg{position:absolute;inset:0;width:100%;height:100%}
+.readout{display:grid;gap:10px;align-content:start;font-size:14px}
+.stat{background:var(--panel-2);border-radius:8px;padding:10px 12px}
+.stat .k{font-family:var(--f-mono);font-size:11px;color:var(--muted);letter-spacing:.06em}
+.stat .v{font-family:var(--f-display);font-size:24px}
+.stat .p{font-family:var(--f-mono);font-size:13px;word-break:break-all}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+.tl{width:100%;height:auto;display:block;margin-top:12px}
+/* tables & cards */
+.map{display:grid;grid-template-columns:140px 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:16px 0}
+.map div{padding:10px 14px;border-bottom:1px solid var(--line);font-size:15px;min-width:0}
+.map div:nth-child(odd){font-family:var(--f-mono);font-size:13px;color:var(--accent);background:var(--panel)}
+.map div:nth-last-child(-n+2){border-bottom:0}
+@media (max-width:520px){.map{grid-template-columns:1fr}.map div:nth-child(odd){border-bottom:0;padding-bottom:2px}}
+.formula{font-family:var(--f-mono);font-size:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;white-space:pre;line-height:1.9;margin:16px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.card p{font-size:15px;margin:0;color:var(--muted)}
+.tbl{overflow-x:auto;margin:16px 0}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:500;color:var(--muted);font-size:13px}
+tr.pick td{background:rgba(111,177,255,.08)}
+.c{text-align:center}.yes{color:var(--ok)}.mid{color:var(--signal)}.no{color:var(--bad)}
+.bars{display:grid;gap:8px;margin:14px 0;font-size:13px}
+.bar{display:grid;grid-template-columns:100px 1fr 96px;gap:10px;align-items:center}
+.bar span:last-child{font-family:var(--f-mono);color:var(--muted);text-align:right}
+.track{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--accent)}.track i.hot{background:var(--bad)}
+.reasons{display:grid;gap:14px;margin:16px 0;counter-reset:r}
+.reason{display:grid;grid-template-columns:34px 1fr;gap:12px}
+.reason::before{counter-increment:r;content:counter(r);font-family:var(--f-display);font-weight:700;font-size:22px;color:var(--signal);line-height:1.4}
+.reason p{margin:0;color:var(--muted);font-size:15px}
+.refs{font-size:13px;color:var(--muted)}
+.refs li{margin-bottom:4px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+
+<div class="hero pad">
+  <div class="wrap">
+    <div class="kicker">Technical report · 네트워크 최적화 휴리스틱</div>
+    <h1>지구관측위성 촬영 순서 최적화</h1>
+    <p class="lede">궤도는 한 방향, 촬영 기회는 한 번. 위성이 지나가는 몇 분 동안 수십 개의 요청 중 무엇을 어떤 순서로 찍을지 결정하는 문제를 정의하고, 휴리스틱으로 푸는 계획을 제시합니다.</p>
+    <div class="meta"><span>문제 유형 · OPTW + 시간 의존 전환</span><span>데이터 · EOS-Bench, AEOS-Bench</span><span>도구 · Python, Gurobi</span></div>
+  </div>
+</div>
+
+<div class="pad"><div class="wrap">
+  <div class="abstract">
+    <h2>초록</h2>
+    <p>민첩형 지구관측위성(AEOS)은 카메라 자세를 돌려 궤도 옆의 목표를 촬영할 수 있지만, 목표마다 볼 수 있는 시간창이 짧고 목표 사이를 옮길 때마다 자세 전환 시간이 듭니다. 촬영 요청은 항상 처리 능력보다 많아서, 일부를 포기하면서 이익 합을 최대화하는 경로를 찾아야 합니다. 이 문제는 시간창 오리엔티어링 문제(OPTW)의 확장으로 NP-hard이며, 실제 운영에서는 몇 분 안에 재계획이 필요합니다. 본 보고서는 문제를 네트워크 경로 문제로 정의하고, 정확해법의 한계, 사용할 공개 벤치마크, 문제 맞춤형 ALNS 설계안, 분석·시나리오 계획을 제시합니다.</p>
+    <nav class="toc" aria-label="목차"><a href="#s1">1 배경</a><a href="#s2">2 문제 정의</a><a href="#s3">3 수리 모형</a><a href="#s4">4 휴리스틱 필요성</a><a href="#s5">5 데이터</a><a href="#s6">6 알고리즘 설계</a><a href="#s7">7 분석·시나리오</a><a href="#s8">8 주제 선정 이유</a></nav>
+  </div>
+
+<section id="s1">
+  <div class="num">1</div>
+  <h2 class="sh">배경: 위성은 무엇을, 어떻게 찍는가</h2>
+  <div class="split">
+    <div>
+      <p>지구관측위성은 고도 약 500~800km에서 지구를 남북 방향으로 돌며 지상을 촬영합니다. 오른쪽은 실제 Landsat 8 위성이 찍은 한국 남해안 사진입니다. 위성 사진 한 장은 지상 수십 km 폭의 띠(swath)이고, 그 안에서 고객이 요청한 특정 지점들을 고해상도로 찍어야 합니다.</p>
+      <p>민첩형 위성은 카메라를 앞뒤·좌우로 기울일 수 있어 궤도 바로 아래가 아닌 곳도 찍을 수 있습니다. 대신 한 지점을 찍고 다음 지점으로 카메라를 돌리는 데 수십 초가 걸리고, 그동안 위성은 계속 앞으로 날아갑니다.</p>
+    </div>
+    <figure class="plate" style="margin:0">
+      <img src="img/landsat-korea.jpg" alt="Landsat 8이 촬영한 한국 남해안 섬과 바다, 격자 모양 해조류 양식장" loading="lazy">
+      <span class="tag">LANDSAT 8 · 한국 남해안</span>
+    </figure>
+  </div>
+  <p class="cap"><b>그림 1.</b> 위성 시점에서 본 지상. 격자 무늬는 해조류 양식장입니다. 출처: NASA Earth Observatory (public domain).</p>
+</section>
+
+<section id="s2">
+  <div class="num">2</div>
+  <h2 class="sh">문제 정의: 실제 위성 사진 위에서 보기</h2>
+  <p>아래는 그림 1의 실제 위성 사진 위에 촬영 요청 7개를 올린 예시입니다. 위성은 위에서 아래로(남쪽으로) 지나가며, 파란 띠 안에 들어온 목표만 찍을 수 있습니다. 재생을 누르거나 슬라이더를 움직여 보세요. 탐욕 해와 최적화 해를 바꿔 결과를 비교할 수 있습니다.</p>
+
+  <div class="sim">
+    <div class="ctrl">
+      <button id="play">재생</button>
+      <button id="pA" aria-pressed="false">탐욕 해</button>
+      <button id="pB" aria-pressed="true">최적화 해</button>
+      <input type="range" id="sl" min="20" max="580" step="1" value="580" aria-label="시간">
+    </div>
+    <div class="simgrid">
+      <div class="stage">
+        <img src="img/landsat-korea.jpg" alt="">
+        <svg viewBox="0 0 600 600" aria-label="위성 지상궤적, 촬영 목표, 촬영 순서">
+          <rect width="600" height="600" fill="#000" opacity=".25"/>
+          <line x1="300" y1="0" x2="300" y2="600" stroke="#fff" stroke-dasharray="6 6" opacity=".55"/>
+          <rect id="fov" x="90" width="420" fill="#6FB1FF" opacity=".16"/>
+          <g id="links"></g>
+          <line id="beam" stroke="#FFB547" stroke-width="3" opacity="0"/>
+          <g id="tg"></g>
+          <g id="sat"><rect x="-12" y="-8" width="24" height="16" rx="3" fill="#E8EEF3"/><rect x="-34" y="-4" width="20" height="8" fill="#6FB1FF"/><rect x="14" y="-4" width="20" height="8" fill="#6FB1FF"/></g>
+        </svg>
+      </div>
+      <div class="readout">
+        <div class="stat"><div class="k">총 이익</div><div class="v" id="score">0</div></div>
+        <div class="stat"><div class="k">경로 (해)</div><div class="p" id="path">시작</div></div>
+        <div class="legend">
+          <span><i class="dot" style="background:#9AA9B6"></i>대기</span>
+          <span><i class="dot" style="background:#FFB547"></i>촬영 중</span>
+          <span><i class="dot" style="background:#4FD1A0"></i>촬영 완료</span>
+          <span><i class="dot" style="background:#FF7A70"></i>놓침</span>
+        </div>
+        <p class="cap" style="margin:0">원 크기 = 우선순위(이익). 흰 점선 = 위성 지상궤적. 파란 띠 = 카메라를 기울여 볼 수 있는 범위. 노란 점선 = 촬영 순서.</p>
+      </div>
+    </div>
+    <svg class="tl" viewBox="0 0 640 170" aria-label="목표별 시간창 타임라인">
+      <text x="0" y="12" font-size="12" fill="#9AA9B6">시간창(파랑)과 실제 촬영 시점(주황)</text>
+      <g id="tl"></g>
+      <line id="now" y1="20" y2="166" stroke="#FF7A70"/>
+    </svg>
+  </div>
+  <p class="cap"><b>그림 2.</b> 탐욕 해는 먼저 오는 목표부터 찍다가 C처럼 이익이 낮은 목표에 시간을 쓰고, 반대편의 B·D·F를 놓칩니다(14점). 최적화 해는 C를 포기하고 카메라를 좌우로 크게 돌려 24점을 얻습니다. 목표 위치는 설명용 예시입니다.</p>
+
+  <h3 style="margin-top:28px">네트워크로 표현하기</h3>
+  <div class="map">
+    <div>노드</div><div>촬영 요청 + 가상의 시작·종료 노드</div>
+    <div>간선 i → j</div><div>i를 찍은 직후 j를 찍음. 비용은 자세 전환 시간(촬영 시각에 따라 달라짐)</div>
+    <div>해</div><div>시작 → 선택된 요청들 → 종료로 이어지는 하나의 경로. 모든 노드를 방문하지는 않음</div>
+    <div>목적</div><div>방문한 노드의 이익(우선순위 × 예상 화질) 합 최대화</div>
+    <div>제약</div><div>시간창 · 순서/시각 의존 전환 시간 · 배터리 · 저장 용량 · 요청당 최대 1회</div>
+  </div>
+</section>
+
+<section id="s3">
+  <div class="num">3</div>
+  <h2 class="sh">수리 모형</h2>
+  <p>yᵢ는 요청 i의 촬영 여부, xᵢⱼ는 i 다음에 j를 찍는지 여부, sᵢ는 촬영 시작 시각입니다.</p>
+  <div class="formula">max  Σᵢ pᵢ · yᵢ
+s.t. Σⱼ xᵢⱼ = yᵢ ,   Σᵢ xᵢⱼ = yⱼ                 경로 흐름 보존
+     eᵢ ≤ sᵢ ≤ lᵢ                             시간창
+     sⱼ ≥ sᵢ + dᵢ + Δᵢⱼ(sᵢ, sⱼ) − M(1 − xᵢⱼ)       전환 시간 (촬영 시각에 의존)
+     Σᵢ cᵢ · yᵢ ≤ E ,   Σᵢ mᵢ · yᵢ ≤ S          에너지 · 저장 용량
+     xᵢⱼ, yᵢ ∈ {0,1}</div>
+  <p class="muted">Δᵢⱼ가 촬영 시각 sᵢ, sⱼ의 함수라는 점이 핵심입니다. 일반 VRP처럼 고정된 거리 행렬이 아니므로, 정확히 풀려면 시간을 이산화한 시간확장 네트워크가 필요합니다.</p>
+</section>
+
+<section id="s4">
+  <div class="num">4</div>
+  <h2 class="sh">휴리스틱이 필요한 이유</h2>
+  <div class="cards">
+    <div class="card"><h3>조합 폭발</h3><p>요청 n개에서 부분집합 2ⁿ × 순서 n!. OPTW는 NP-hard입니다.</p></div>
+    <div class="card"><h3>시간확장 모형의 크기</h3><p>시각 의존 전환 시간 때문에 시간 칸 수만큼 변수가 늘어납니다.</p></div>
+    <div class="card"><h3>운영 시간 제약</h3><p>궤도 주기(약 90~100분)마다, 긴급 요청 시 몇 분 안에 재계획해야 합니다.</p></div>
+  </div>
+  <div class="bars" aria-label="요청 수별 예상 계산 시간">
+    <div class="bar"><span>요청 10개</span><div class="track"><i style="width:4%"></i></div><span>수 초</span></div>
+    <div class="bar"><span>요청 25개</span><div class="track"><i style="width:30%"></i></div><span>수십 분</span></div>
+    <div class="bar"><span>요청 50개</span><div class="track"><i class="hot" style="width:100%"></i></div><span>시간 초과</span></div>
+    <div class="bar"><span>벤치마크</span><div class="track"><i class="hot" style="width:100%"></i></div><span>수백~수천 개</span></div>
+  </div>
+  <p class="cap"><b>그림 3.</b> 요청 수별 Gurobi 계산 시간 예상치. 가설이며, 실험으로 측정해 실제 값으로 교체합니다.</p>
+</section>
+
+<section id="s5">
+  <div class="num">5</div>
+  <h2 class="sh">데이터</h2>
+  <div class="tbl"><table>
+    <tr><th>데이터셋</th><th>규모</th><th>쓰임</th></tr>
+    <tr><td><a href="https://github.com/Ethan19YQ/EOS-Bench">EOS-Bench</a> (2026)</td><td>인스턴스 13,900개, 최대 위성 1,000대 · 요청 10,000개</td><td>정확해 검증용 소규모 ~ 대규모 실험</td></tr>
+    <tr><td><a href="https://github.com/buaa-colalab/AEOSBench">AEOS-Bench</a> (NeurIPS 2025)</td><td>시나리오 16,410개</td><td>자세 전환 · 배터리 · 시야각 · 시간창 포함</td></tr>
+    <tr><td><a href="https://data.4tu.nl/datasets/bdd3ab72-179b-4d01-b278-649c321c58f6">4TU 시간창 벤치마크</a></td><td>실제 다궤도 위성 문제</td><td>기존 ALNS 결과와 직접 비교</td></tr>
+  </table></div>
+  <p>시간창과 전환 시간이 미리 계산되어 있어 궤도역학 없이 최적화에 집중할 수 있습니다. 소규모 인스턴스로 정확해와 비교하고, 대규모 인스턴스로 휴리스틱의 확장성을 봅니다.</p>
+</section>
+
+<section id="s6">
+  <div class="num">6</div>
+  <h2 class="sh">알고리즘 설계 (잠정)</h2>
+  <p>후보는 적응형 대규모 이웃 탐색(ALNS)입니다. 해의 일부를 부수고 다시 채우는 과정을 반복하며, 잘 통하는 연산자의 선택 확률을 점점 높입니다. 연산자 가중치의 변화가 곧 탐색 과정의 시각화가 됩니다. 최종 선정은 팀 논의 후 확정합니다.</p>
+  <div class="cards">
+    <div class="card"><h3>파괴</h3><p>시간창 혼잡 구간 제거 · 저효율(이익/전환시간) 제거 · 가까운 목표 묶음 제거 · 무작위 제거</p></div>
+    <div class="card"><h3>복구</h3><p>탐욕 삽입 · 후회(regret) 삽입 · 시간창 여유 기반 삽입</p></div>
+    <div class="card"><h3>국소 탐색</h3><p>선택/미선택 교체 · 순서 재배치 · 시간창 안에서 촬영 시각 이동</p></div>
+    <div class="card"><h3>파라미터 · 종료</h3><p>제거 비율, 가중치 갱신 계수, 수용 온도는 튜닝 실험으로 결정. 종료는 최대 반복 또는 무개선 횟수, 운영 허용 시간 기준.</p></div>
+  </div>
+</section>
+
+<section id="s7">
+  <div class="num">7</div>
+  <h2 class="sh">분석 및 시나리오 계획</h2>
+  <div class="cards">
+    <div class="card"><h3>해 품질</h3><p>소규모 인스턴스에서 Gurobi 최적해 대비 갭</p></div>
+    <div class="card"><h3>탐색 과정</h3><p>수렴 곡선, 연산자 가중치 변화</p></div>
+    <div class="card"><h3>해의 합리성</h3><p>지도 위 경로, 고우선순위 포함 여부, 과도한 자세 전환 여부</p></div>
+  </div>
+  <div class="split">
+    <div>
+      <figure class="plate" style="margin:0"><img src="img/clouds.jpg" alt="우주왕복선에서 본 구름에 덮인 지구" loading="lazy"><span class="tag">시나리오 1 · 구름</span></figure>
+      <p class="cap"><b>그림 4.</b> 구름에 덮인 지역은 찍어도 쓸 수 없습니다. 지역별 구름 확률을 높이면 해가 어떻게 바뀌는지 분석합니다. 출처: NASA, STS-80.</p>
+    </div>
+    <div>
+      <figure class="plate" style="margin:0"><img src="img/wildfire.jpg" alt="국제우주정거장에서 본 캐나다 산불과 퍼지는 연기" loading="lazy"><span class="tag">시나리오 2 · 긴급 산불 촬영</span></figure>
+      <p class="cap"><b>그림 5.</b> 산불·홍수 같은 재난 시 긴급 요청이 끼어듭니다. 재계획 시간과 기존 요청 손실을 측정합니다. 출처: NASA, ISS071.</p>
+    </div>
+  </div>
+  <p>시나리오 3으로 위성 대수를 1대에서 여러 대로 늘렸을 때 처리량이 어떻게 달라지는지도 봅니다.</p>
+</section>
+
+<section id="s8">
+  <div class="num">8</div>
+  <h2 class="sh">주제 선정 이유</h2>
+  <div class="reasons">
+    <div class="reason"><div><h3>흔하지 않은 구조</h3><p>배송·수거·순찰과 달리, 이동이 강제되고 되돌아갈 수 없습니다. 같은 경로 문제라도 성격이 다릅니다.</p></div></div>
+    <div class="reason"><div><h3>데이터가 준비되어 있음</h3><p>최신 공개 벤치마크가 있고, 정확해 검증용 소규모 인스턴스까지 들어 있습니다.</p></div></div>
+    <div class="reason"><div><h3>평가 기준을 자연스럽게 충족</h3><p>네트워크 경로 표현, 정확해 한계, 맞춤 연산자, 최적해 비교와 시나리오가 문제 구조에서 바로 나옵니다.</p></div></div>
+    <div class="reason"><div><h3>사회적 의미</h3><p>재난 대응 촬영은 실제로 위성 운영의 중요한 임무입니다. 처음 아이디어였던 산불 대응을 시나리오로 살립니다.</p></div></div>
+  </div>
+  <div class="tbl"><table>
+    <tr><th>후보</th><th class="c">독창성</th><th class="c">공개 데이터</th><th class="c">정확해 비교</th><th class="c">시각화</th></tr>
+    <tr class="pick"><td>위성 촬영 순서</td><td class="c yes">높음</td><td class="c yes">벤치마크</td><td class="c yes">쉬움</td><td class="c yes">강함</td></tr>
+    <tr><td>천체망원경 관측</td><td class="c yes">높음</td><td class="c mid">직접 구성</td><td class="c yes">쉬움</td><td class="c mid">보통</td></tr>
+    <tr><td>미술관 관람 경로</td><td class="c yes">높음</td><td class="c mid">그래프 직접 구축</td><td class="c yes">쉬움</td><td class="c yes">강함</td></tr>
+    <tr><td>NYC 쥐 민원 점검</td><td class="c mid">보통</td><td class="c yes">실데이터</td><td class="c yes">쉬움</td><td class="c yes">강함</td></tr>
+    <tr><td>폐의약품·제설함 수거</td><td class="c no">낮음</td><td class="c yes">실데이터</td><td class="c yes">쉬움</td><td class="c mid">보통</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2 class="sh" style="font-size:18px">참고 자료 및 이미지 출처</h2>
+  <ul class="refs">
+    <li>EOS-Bench: A Comprehensive Benchmark for Earth Observation Satellite Scheduling, arXiv:2604.25782 (2026).</li>
+    <li>Towards Realistic Earth-Observation Constellation Scheduling: Benchmark and Methodology (AEOS-Bench), NeurIPS 2025, arXiv:2510.26297.</li>
+    <li>He, de Weerdt, Yorke-Smith. Time/sequence-dependent scheduling problems with time windows, 4TU.ResearchData.</li>
+    <li>표지: 우주왕복선 STS-41D에서 본 위성과 지구 (NASA 41d-037-050). 그림 1: Seaweed Farms in South Korea, NASA Earth Observatory. 그림 4: NASA sts080-752-011. 그림 5: NASA iss071e439719. 모든 이미지 NASA, public domain.</li>
+  </ul>
+</section>
+</div></div>
+
+<script>
+const T=[{n:'A',x:160,y:95,v:3},{n:'B',x:460,y:135,v:5},{n:'C',x:205,y:235,v:2},{n:'D',x:430,y:300,v:4},{n:'E',x:150,y:375,v:5},{n:'F',x:470,y:445,v:3},{n:'G',x:240,y:520,v:4}];
+const W=85,DUR=18,TOTAL=T.reduce((a,d)=>a+d.v,0),T0=20,T1=580;
+const P={greedy:[['A',30],['C',155],['E',300],['G',455]],opt:[['A',30],['B',75],['D',235],['E',310],['F',380],['G',470]]};
+let plan='opt',t=T1,playing=false;
+const ns='http://www.w3.org/2000/svg',$=id=>document.getElementById(id);
+const el=(tag,a,p)=>{const e=document.createElementNS(ns,tag);for(const k in a)e.setAttribute(k,a[k]);p.appendChild(e);return e};
+const tx=v=>40+(v-T0)/(T1-T0)*595;
+const tc={},tw={};
+T.forEach((d,i)=>{
+  const g=el('g',{},$('tg'));
+  tc[d.n]=el('circle',{cx:d.x,cy:d.y,r:10+d.v*3,fill:'#9AA9B6','fill-opacity':.35,stroke:'#fff','stroke-width':1.5},g);
+  const lb=el('text',{x:d.x,y:d.y+6,'text-anchor':'middle','font-size':18,'font-weight':700,fill:'#fff'},g);lb.textContent=d.n;
+  const y=24+i*20;
+  const l2=el('text',{x:0,y:y+12,'font-size':12,fill:'#9AA9B6'},$('tl'));l2.textContent=d.n+' ('+d.v+')';
+  const a=tx(Math.max(T0,d.y-W)),b=tx(Math.min(T1,d.y+W));
+  el('rect',{x:a,y:y+3,width:b-a,height:11,rx:3,fill:'#6FB1FF','fill-opacity':.3},$('tl'));
+  tw[d.n]=el('rect',{x:0,y:y,width:tx(T0+DUR)-tx(T0),height:17,rx:3,fill:'#FFB547',opacity:0},$('tl'));
+});
+function setPlan(p){plan=p;$('pA').setAttribute('aria-pressed',p==='greedy');$('pB').setAttribute('aria-pressed',p==='opt');draw();}
+function draw(){
+  $('sat').setAttribute('transform','translate(300,'+t+')');
+  $('fov').setAttribute('y',t-W);$('fov').setAttribute('height',2*W);
+  $('now').setAttribute('x1',tx(t));$('now').setAttribute('x2',tx(t));
+  const lk=$('links');lk.innerHTML='';
+  T.forEach(d=>{tc[d.n].setAttribute('fill','#9AA9B6');tc[d.n].setAttribute('fill-opacity',.35);tw[d.n].setAttribute('opacity',0)});
+  let score=0,path=['시작'],prev=null,beam=null;
+  P[plan].forEach(([n,s])=>{const d=T.find(q=>q.n===n);
+    tw[n].setAttribute('x',tx(s));tw[n].setAttribute('opacity',.3);
+    if(t>=s){if(prev)el('line',{x1:prev.x,y1:prev.y,x2:d.x,y2:d.y,stroke:'#FFB547','stroke-dasharray':'5 5','stroke-width':2,opacity:.85},lk);prev=d;}
+    if(t>=s+DUR){score+=d.v;path.push(n);tc[n].setAttribute('fill','#4FD1A0');tc[n].setAttribute('fill-opacity',.8);tw[n].setAttribute('opacity',1);}
+    else if(t>=s){beam=d;tc[n].setAttribute('fill','#FFB547');tc[n].setAttribute('fill-opacity',.95);tw[n].setAttribute('opacity',1);}
+  });
+  const b=$('beam');
+  if(beam){b.setAttribute('x1',300);b.setAttribute('y1',t);b.setAttribute('x2',beam.x);b.setAttribute('y2',beam.y);b.setAttribute('opacity',1);}else b.setAttribute('opacity',0);
+  if(t>=T1-10){const done=P[plan].map(a=>a[0]);T.forEach(d=>{if(!done.includes(d.n)){tc[d.n].setAttribute('fill','#FF7A70');tc[d.n].setAttribute('fill-opacity',.6);}});}
+  $('score').textContent=score+' / '+TOTAL;
+  $('path').textContent=path.join(' → ')+(t>=T1-10?' → 종료':'');
+  $('sl').value=t;
+}
+$('pA').onclick=()=>setPlan('greedy');$('pB').onclick=()=>setPlan('opt');
+$('sl').oninput=e=>{t=+e.target.value;draw()};
+$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'일시정지':'재생';if(playing&&t>=T1)t=T0;};
+setInterval(()=>{if(playing){t+=2;if(t>T1){t=T1;playing=false;$('play').textContent='재생';}draw();}},30);
+setPlan('opt');
+</script>
