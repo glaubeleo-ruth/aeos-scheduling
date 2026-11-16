@@ -13,6 +13,7 @@
 | `plan.md` | 단계, 일정, 정해진 것과 아직 정하지 않은 것 |
 | `docs/01_problem_definition.md` | 기호, 네트워크, 수리 모형, 가정 |
 | `docs/algorithm.md` | 휴리스틱 설계 |
+| `docs/decisions.md` | 확정한 알고리즘, 파라미터, 범위 |
 | `experiment.md` | 실험 목록, 지표, 기록 양식 |
 
 ## 폴더 구조
@@ -30,11 +31,13 @@ report/        제안서 페이지와 사진
 
 ## 작업 규칙
 
-- 실행 환경은 Google Colab이다. 로컬에는 Gurobi가 설치되어 있지 않다. 무거운 계산과 데이터 다운로드는 로컬에서 하지 않는다.
+- 실행 환경은 Google Colab CPU 런타임이다. Colab CLI(`colab`) 세션 `opt`을 쓴다. GPU 세션은 만들지 않는다 (이 프로젝트는 GPU를 쓰지 않는다).
+- 로컬에는 Gurobi와 데이터가 없다. 무거운 계산과 데이터 다운로드는 로컬에서 하지 않는다. 데이터는 세션에서 `scripts/fetch_data.py`로 받는다.
+- 가상 인스턴스 생성기를 만들지 않는다. 실제 EOS-Bench 데이터로 검증한다. 손으로 검산하는 아주 작은 예는 테스트에만 둔다.
 - 데이터는 사용자가 허락한 것만 받는다. 현재 계획한 묶음: `output_s1`, `output_s3`, `output_s5`, `re_s1`, `cities_data`.
 - 코드는 GitHub 비공개 저장소 `aeos-scheduling`으로 옮긴다. 로컬에서 고치고 push한 뒤 Colab에서 pull한다. 데이터와 결과는 Drive의 `MyDrive/aeos-data`에 둔다.
 - 커밋과 push는 사용자가 요청할 때만 한다.
-- 라이선스 키, 토큰은 파일이나 노트북에 적지 않는다. Colab Secrets를 쓴다.
+- Gurobi 라이선스 파일(`gurobi.lic`)은 사용자의 로컬에만 있다. 세션을 새로 만들면 `colab upload`로 `/content/gurobi.lic`에 올리고 `GRB_LICENSE_FILE`로 가리킨다. 저장소, 노트북, 대화에 값을 적지 않는다.
 - 모든 해법의 결과는 `aeos.evaluate`로 검사한다. 평가기를 거치지 않은 숫자는 보고하지 않는다.
 - 측정하지 않은 숫자는 "추정"이라고 적는다. 측정한 뒤에는 추정치를 실측값으로 바꾼다.
 - 범위를 바꾸는 결정(위성 수, 제약 추가, 알고리즘 변경)은 사용자에게 먼저 묻고, 정해지면 `plan.md`에 적는다.

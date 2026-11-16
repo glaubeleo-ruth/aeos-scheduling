@@ -9,12 +9,15 @@
 - [agent.md](agent.md): AI 도우미 작업 지침
 - [docs/01_problem_definition.md](docs/01_problem_definition.md): 문제 정의와 수리 모형
 - [docs/algorithm.md](docs/algorithm.md): 알고리즘 설계
+- [docs/decisions.md](docs/decisions.md): 결정 사항
 
 ## 폴더
 
 ```
 src/aeos/      instance, transition, network, evaluate, mip, greedy, alns, scenarios, plot
 notebooks/     Colab 노트북
+scripts/       fetch_data.py (데이터 받기)
+tests/         pytest 테스트
 experiments/   configs/, results/
 data/          raw/, processed/
 figures/       그림

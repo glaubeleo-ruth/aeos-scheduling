@@ -7,3 +7,4 @@ py7zr
 huggingface_hub
 tqdm
 pyyaml
+pytest
