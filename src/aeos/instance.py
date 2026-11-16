@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 
@@ -106,8 +107,22 @@ def _parse_time(text: str) -> datetime:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+def _satellite_config(raw: dict, satellite: int) -> dict:
+    """인스턴스를 합칠 때 같아야 하는 설정."""
+    sat = raw["satellites"][satellite]
+    return {
+        "id": sat["id"],
+        "orbit": sat["orbital_params"],
+        "maneuverability": sat["maneuverability_capability"],
+        "sensors": sat["observation_capability"]["sensors"],
+        "specs": sat["satellite_specs"],
+        "start": raw["metadata"]["creation_time"],
+        "duration": raw["metadata"]["duration"],
+    }
+
+
 def load_eosbench(
-    path: str | Path,
+    path: str | Path | Sequence[str | Path],
     *,
     start_h: float = 0.0,
     end_h: float | None = None,
@@ -117,6 +132,9 @@ def load_eosbench(
 ) -> Instance:
     """EOS-Bench 시나리오 JSON에서 위성 한 대의 인스턴스를 만든다.
 
+    path: 파일 하나 또는 여러 개. 여러 개면 요청을 합쳐 하나의 인스턴스로 만든다.
+        합치려면 위성, 궤도, 센서, 자원 한도, 시작 시각이 모두 같아야 한다 (다르면 ValueError).
+        이때 요청 id는 "파일 꼬리표:원래 id"가 된다.
     start_h, end_h: 계획 기간 (시나리오 시작 후 시간). 이 구간에 완전히 들어가는 시간창만 쓴다.
     필요 촬영 시간보다 짧은 시간창은 쓸 수 없으므로 버린다.
     drop_unreachable: 쓸 수 있는 시간창이 하나도 없는 요청을 뺀다.
@@ -125,9 +143,20 @@ def load_eosbench(
     - 데이터량(GB) = data_rate_Mbps * 촬영 시간 / (8 * 1024)
     - 전력: 촬영 한 번에 power_consumption_W, 궤도당 합이 max_power_W 이하
     """
-    path = Path(path)
-    raw = json.loads(path.read_text())
+    paths = [Path(path)] if isinstance(path, (str, Path)) else [Path(p) for p in path]
+    if not paths:
+        raise ValueError("no files given")
+    raws = [json.loads(p.read_text()) for p in paths]
+    merged = len(paths) > 1
 
+    config = _satellite_config(raws[0], satellite)
+    for p, r in zip(paths[1:], raws[1:]):
+        other = _satellite_config(r, satellite)
+        if other != config:
+            keys = [k for k in config if config[k] != other[k]]
+            raise ValueError(f"{p.name} cannot be merged with {paths[0].name}: different {keys}")
+
+    raw = raws[0]
     t0 = _parse_time(raw["metadata"]["creation_time"])
     total = float(raw["metadata"]["duration"])
     lo = start_h * 3600.0
@@ -138,67 +167,72 @@ def load_eosbench(
     sensor = sat["observation_capability"]["sensors"][0]
     specs = sat["satellite_specs"]
 
-    windows_by_mission: dict[str, list[dict]] = {}
-    for entry in raw["observation_windows"]:
-        if entry["satellite_id"] == sat_id:
-            windows_by_mission.setdefault(entry["mission_id"], []).extend(entry["time_windows"])
-
     tasks: list[Task] = []
-    n_raw = n_short = n_outside = 0
-    for m in raw["missions"]:
-        duration = float(m["observation_requirement"]["duration_s"])
-        windows: list[Window] = []
-        for w in windows_by_mission.get(m["id"], []):
-            n_raw += 1
-            start = (_parse_time(w["start_time"]) - t0).total_seconds()
-            end = (_parse_time(w["end_time"]) - t0).total_seconds()
-            if start < lo or end > hi:
-                n_outside += 1
-                continue
-            if end - start < duration:
-                n_short += 1
-                continue
-            angles = w["agile_data"]
-            pitch = np.asarray(angles["pitch_angles"], dtype=float)
-            windows.append(
-                Window(
-                    task_id=m["id"],
-                    index=len(windows),
-                    orbit=int(w["orbit_number"]),
-                    start=start,
-                    end=end,
-                    times=start + np.arange(len(pitch), dtype=float),  # 1초 간격
-                    roll=np.asarray(angles["roll_angles"], dtype=float),
-                    pitch=pitch,
-                    yaw=np.asarray(angles["yaw_angles"], dtype=float),
+    n_missions = n_raw = n_short = n_outside = 0
+    for p, r in zip(paths, raws):
+        tag = "_".join(p.stem.split("_")[3:]) or p.stem
+        windows_by_mission: dict[str, list[dict]] = {}
+        for entry in r["observation_windows"]:
+            if entry["satellite_id"] == sat_id:
+                windows_by_mission.setdefault(entry["mission_id"], []).extend(entry["time_windows"])
+        for m in r["missions"]:
+            n_missions += 1
+            task_id = f"{tag}:{m['id']}" if merged else m["id"]
+            duration = float(m["observation_requirement"]["duration_s"])
+            windows: list[Window] = []
+            for w in windows_by_mission.get(m["id"], []):
+                n_raw += 1
+                start = (_parse_time(w["start_time"]) - t0).total_seconds()
+                end = (_parse_time(w["end_time"]) - t0).total_seconds()
+                if start < lo or end > hi:
+                    n_outside += 1
+                    continue
+                if end - start < duration:
+                    n_short += 1
+                    continue
+                angles = w["agile_data"]
+                pitch = np.asarray(angles["pitch_angles"], dtype=float)
+                windows.append(
+                    Window(
+                        task_id=task_id,
+                        index=len(windows),
+                        orbit=int(w["orbit_number"]),
+                        start=start,
+                        end=end,
+                        times=start + np.arange(len(pitch), dtype=float),  # 1초 간격
+                        roll=np.asarray(angles["roll_angles"], dtype=float),
+                        pitch=pitch,
+                        yaw=np.asarray(angles["yaw_angles"], dtype=float),
+                    )
                 )
-            )
-        if windows or not drop_unreachable:
-            tasks.append(
-                Task(
-                    id=m["id"],
-                    priority=float(m["priority"]),
-                    duration=duration,
-                    data=float(sensor["data_rate_Mbps"]) * duration / (8.0 * 1024.0),
-                    power=float(sensor["power_consumption_W"]),
-                    windows=tuple(windows),
+            if windows or not drop_unreachable:
+                tasks.append(
+                    Task(
+                        id=task_id,
+                        priority=float(m["priority"]),
+                        duration=duration,
+                        data=float(sensor["data_rate_Mbps"]) * duration / (8.0 * 1024.0),
+                        power=float(sensor["power_consumption_W"]),
+                        windows=tuple(windows),
+                    )
                 )
-            )
 
+    if len({t.id for t in tasks}) != len(tasks):
+        raise ValueError("duplicate mission ids")
+    stem = paths[0].stem if not merged else f"{paths[0].stem.rsplit('_', 1)[0]}_x{len(paths)}"
     return Instance(
-        name=f"{path.stem}_{start_h:g}h-{hi / 3600:g}h",
+        name=f"{stem}_{start_h:g}h-{hi / 3600:g}h",
         tasks=tuple(tasks),
         horizon=hi - lo,
         storage_per_orbit=float(specs["max_data_storage_GB"]),
         power_per_orbit=float(specs["max_power_W"]),
         agility=agility,
         meta={
-            "source": path.name,
-            "scenario_id": raw.get("scenario_id"),
+            "sources": [p.name for p in paths],
             "satellite": sat_id,
             "start_s": lo,
             "end_s": hi,
-            "missions_total": len(raw["missions"]),
+            "missions_total": n_missions,
             "windows_raw": n_raw,
             "windows_outside_horizon": n_outside,
             "windows_too_short": n_short,

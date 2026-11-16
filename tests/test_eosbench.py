@@ -108,3 +108,127 @@ def test_evaluator_on_real_pairs(week):
         assert ev.feasible == (e1 + need <= s2 + 1e-6)
         checked += 1
     assert checked > 100
+
+
+# ---------- 네트워크와 탐욕 해법 ----------
+
+from aeos.greedy import KEYS, greedy_schedule
+from aeos.network import build_network
+
+
+@pytest.fixture(scope="module")
+def day():
+    return load_eosbench(DIST0, end_h=24)
+
+
+@pytest.mark.parametrize("end_h, dt, nodes", [(12, 10, 854), (24, 10, 1615), (None, 10, 12163), (24, 5, 3164)])
+def test_network_node_counts(end_h, dt, nodes):
+    assert build_network(load_eosbench(DIST0, end_h=end_h), dt=dt).n_nodes == nodes
+
+
+def pair_feasible(inst, net, u, v):
+    return evaluate(inst, Solution([net.observation(u), net.observation(v)])).feasible
+
+
+def test_edges_agree_with_evaluator(day):
+    net = build_network(day, dt=10)
+    rng = np.random.default_rng(0)
+    checked_yes = checked_no = 0
+    for u in rng.choice(net.n_nodes, size=150, replace=False):
+        lo, far = net._split(int(u))
+        near = set(net.near_successors(int(u)).tolist())
+        for v in range(lo, far):
+            if net.task[v] == net.task[u]:
+                continue
+            ok = pair_feasible(day, net, int(u), v)
+            assert ok == (v in near)
+            checked_yes += ok
+            checked_no += not ok
+        # 먼 후속 노드는 계산 없이 가능하다고 본다. 평가기로 확인한다.
+        rest = [v for v in range(far, net.n_nodes) if net.task[v] != net.task[u]]
+        for v in rng.choice(rest, size=min(5, len(rest)), replace=False) if rest else []:
+            assert pair_feasible(day, net, int(u), int(v))
+    assert checked_yes > 20 and checked_no > 20
+
+
+def test_edge_stats_are_consistent(day):
+    net = build_network(day, dt=10)
+    stats = net.edge_stats()
+    assert stats["nodes"] == 1615
+    assert stats["edges"] == sum(len(net.successors(u)) for u in range(net.n_nodes))
+    assert stats["near_edges"] <= stats["near_pairs_checked"]
+    assert stats["far_edges"] > stats["near_edges"]
+
+
+@pytest.mark.parametrize("path", [DIST0, DIST1])
+@pytest.mark.parametrize("key", list(KEYS))
+def test_greedy_is_feasible_on_real_data(path, key):
+    inst = load_eosbench(path)
+    s = greedy_schedule(inst, key)
+    ev = evaluate(inst, s.solution())
+    assert ev.feasible, ev.violations[:3]
+    assert ev.profit == pytest.approx(s.profit)
+    assert ev.n_observed == len(s) > 50
+    assert max(s.power.values()) <= inst.power_per_orbit
+
+
+# ---------- 여러 인스턴스 합치기 (output_re_s1의 도시 인스턴스) ----------
+
+CITY_DIR = DATA.parent / "output_re_s1"
+CITIES = sorted(CITY_DIR.glob("Sats1_M100_T7.0d_cities_*.json"))
+need_cities = pytest.mark.skipif(len(CITIES) < 10, reason="EOS-Bench output_re_s1 not downloaded")
+
+
+@need_cities
+def test_merge_keeps_every_task_and_window():
+    parts = [load_eosbench(p, drop_unreachable=False) for p in CITIES[:3]]
+    merged = load_eosbench(CITIES[:3], drop_unreachable=False)
+    assert merged.n_tasks == 300 == sum(p.n_tasks for p in parts)
+    assert merged.n_windows == sum(p.n_windows for p in parts)
+    assert merged.meta["windows_raw"] == sum(p.meta["windows_raw"] for p in parts)
+    assert sum(t.priority for t in merged.tasks) == sum(t.priority for p in parts for t in p.tasks)
+    # id에 파일 꼬리표가 붙고, 시간창 내용은 그대로다.
+    first = parts[0].tasks[0]
+    same = merged.task(f"cities_01:{first.id}")
+    assert [(w.start, w.end, w.orbit) for w in same.windows] == [(w.start, w.end, w.orbit) for w in first.windows]
+    assert np.array_equal(same.windows[0].pitch, first.windows[0].pitch)
+
+
+@need_cities
+def test_merge_all_cities_and_solve_greedily():
+    inst = load_eosbench(CITIES, end_h=24)
+    assert inst.meta["missions_total"] == 1000
+    assert len({t.id for t in inst.tasks}) == inst.n_tasks
+    s = greedy_schedule(inst, "ratio")
+    ev = evaluate(inst, s.solution())
+    assert ev.feasible, ev.violations[:3]
+    assert ev.n_observed < inst.n_tasks  # 요청이 많아지면 전부 찍을 수 없다
+    assert max(s.power.values()) <= inst.power_per_orbit
+
+
+@need_cities
+def test_merge_rejects_different_satellite_settings(tmp_path):
+    import json
+
+    raw = json.loads(CITIES[0].read_text())
+    raw["satellites"][0]["satellite_specs"]["max_power_W"] = 999.0
+    other = tmp_path / "Sats1_M100_T7.0d_cities_99.json"
+    other.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="specs"):
+        load_eosbench([CITIES[0], other])
+
+
+# ---------- ALNS ----------
+
+from aeos.alns import solve as alns_solve
+
+
+@need_cities
+def test_alns_on_real_instance():
+    inst = load_eosbench(CITIES, end_h=12)
+    r = alns_solve(inst, time_limit=8, seed=0)
+    assert r.evaluation.feasible, r.evaluation.violations[:3]
+    assert r.evaluation.profit == pytest.approx(r.best_profit)
+    assert r.best_profit >= r.initial_profit
+    assert r.best_profit <= 710  # 1초 격자의 최적값 (Gurobi로 확인)
+    assert r.iterations > 20

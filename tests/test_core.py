@@ -136,3 +136,160 @@ def test_order_of_input_does_not_matter():
     a = Solution([Observation(100, 0, 0), Observation(150, 1, 0)])
     b = Solution([Observation(150, 1, 0), Observation(100, 0, 0)])
     assert evaluate(tiny(), a) == evaluate(tiny(), b)
+
+
+# ---------- 네트워크, 일정표, 탐욕 해법: 작은 예 ----------
+
+from aeos.greedy import KEYS, greedy_schedule
+from aeos.network import build_network
+from aeos.schedule import Schedule
+
+
+def node(net, task_id, start):
+    ids = [t.id for t in net.instance.tasks]
+    hits = [u for u in range(net.n_nodes) if ids[net.task[u]] == task_id and net.start[u] == start]
+    assert len(hits) == 1
+    return hits[0]
+
+
+def test_network_nodes_of_tiny():
+    net = build_network(tiny(), dt=10)
+    # A, B: (100 - 10) / 10 + 1 = 10개씩. C: 첫 시간창 11개, 둘째 시간창 10개.
+    assert net.n_nodes == 41
+    assert np.all(np.diff(net.start) >= 0)
+    assert net.tau_max == pytest.approx(40.0)  # roll 범위 60도
+
+
+def test_network_edges_of_tiny():
+    net = build_network(tiny(), dt=10)
+    a100 = node(net, 0, 100)
+    assert net.has_edge(a100, node(net, 1, 150))  # 40초 필요, 딱 맞음
+    assert not net.has_edge(a100, node(net, 1, 140))
+    assert net.has_edge(a100, node(net, 2, 150))  # C까지는 25초, 시간창은 150부터
+    assert net.has_edge(a100, node(net, 2, 5500))  # 다음 궤도는 항상 가능
+    assert not net.has_edge(a100, node(net, 0, 150))  # 같은 요청
+    # B는 150~190 (5개), C는 첫 시간창 150~250 (11개)와 둘째 시간창 (10개)
+    succ = net.successors(a100)
+    assert len(succ) == 26
+    assert all(net.has_edge(a100, v) for v in succ)
+
+
+def test_edge_stats_matches_brute_force():
+    net = build_network(tiny(), dt=10)
+    brute = sum(net.has_edge(u, v) for u in range(net.n_nodes) for v in range(net.n_nodes))
+    stats = net.edge_stats()
+    assert stats["edges"] == brute
+    assert stats["near_edges"] + stats["far_edges"] == brute
+    assert sum(len(net.successors(u)) for u in range(net.n_nodes)) == brute
+
+
+def test_schedule_insert_and_remove():
+    inst = tiny()
+    a, b, c = inst.tasks
+    s = Schedule(inst)
+    assert s.earliest_start(b, b.windows[0]) == 100
+    s.insert(b, b.windows[0], 100)
+    assert s.earliest_start(a, a.windows[0]) == 150  # B(+30) 다음 A(-30)는 40초 뒤
+    s.insert(a, a.windows[0], 150)
+    assert s.earliest_start(c, c.windows[0]) == 185  # A(-30) 다음 C(0)는 25초 뒤
+    assert s.earliest_start(b, b.windows[0]) is None  # 이미 넣은 요청
+    s.remove(0)
+    assert s.earliest_start(c, c.windows[0]) == 150  # B 다음 C는 135부터 가능, 시간창은 150부터
+    assert s.profit == 5 and len(s) == 1
+    assert evaluate(inst, s.solution()).feasible
+
+
+def test_schedule_inserts_before_existing():
+    inst = tiny()
+    a, b, c = inst.tasks
+    s = Schedule(inst)
+    s.insert(c, c.windows[0], 250)
+    # A는 C 앞에 들어간다. 뒤에 오는 C와의 전환 시간(25초)도 지켜야 한다.
+    assert s.earliest_start(a, a.windows[0]) == 100
+    s.insert(a, a.windows[0], 100)
+    starts = s.feasible_starts(b, b.windows[0])
+    assert starts.min() == 150 and starts.max() == 190  # A 뒤 40초, C 앞 25초
+    assert evaluate(inst, s.solution()).feasible
+
+
+def test_schedule_respects_resources():
+    inst = tiny(power=1.5)
+    a, b, c = inst.tasks
+    s = Schedule(inst)
+    s.insert(b, b.windows[0], 100)
+    assert s.earliest_start(a, a.windows[0]) is None  # 같은 궤도의 전력 한도
+    assert s.earliest_start(c, c.windows[0]) is None
+    assert s.earliest_start(c, c.windows[1]) == 5500  # 다른 궤도
+
+
+def test_greedy_on_tiny():
+    for key in KEYS:
+        s = greedy_schedule(tiny(), key)
+        ev = evaluate(tiny(), s.solution())
+        assert ev.feasible, (key, ev.violations)
+        assert ev.profit == s.profit == 10  # 세 요청 모두 들어간다
+    s = greedy_schedule(tiny(), "ratio")
+    assert [(o.task_id, o.start) for o in s.obs] == [(1, 100), (0, 150), (2, 185)]
+
+
+# ---------- ALNS: 작은 예 ----------
+
+from aeos.alns import DESTROY, REPAIR, SA_CONFIG, AlnsConfig
+from aeos.alns import solve as alns_solve
+
+
+def crowded():
+    """한 궤도에 요청 12개가 20초 간격으로 있다. 전력 한도 때문에 3개만 찍을 수 있다."""
+    tasks = tuple(
+        Task(i, priority=float(1 + (i * 5) % 12), duration=5, data=1, power=1,
+             windows=(window(i, 100 + 40 * i, 160 + 40 * i, 0),))
+        for i in range(12)
+    )
+    return Instance("crowded", tasks, 10800, float("inf"), 3.0)
+
+
+def test_schedule_copy_is_independent():
+    inst = tiny()
+    s = Schedule(inst)
+    s.insert(inst.tasks[1], inst.tasks[1].windows[0], 100)
+    c = s.copy()
+    c.remove(1)
+    assert len(s) == 1 and len(c) == 0 and s.profit == 5 and c.profit == 0
+    assert s.power[0] == 1 and c.power[0] == 0
+
+
+def test_alns_keeps_feasibility_and_never_gets_worse():
+    for seed in range(3):
+        r = alns_solve(crowded(), time_limit=5, max_iters=200, seed=seed)
+        assert r.evaluation.feasible, r.evaluation.violations
+        assert r.evaluation.profit == pytest.approx(r.best_profit)
+        assert r.best_profit >= r.initial_profit
+        assert r.iterations == 200 == len(r.history["best"])
+        assert all(b >= a for a, b in zip(r.history["best"], r.history["best"][1:]))
+
+
+def test_alns_finds_the_three_best_in_crowded():
+    # 이익은 1 + (5i mod 12)이라 1~12가 한 번씩 나온다. 가장 큰 셋은 12 + 11 + 10.
+    r = alns_solve(crowded(), time_limit=5, max_iters=300, seed=0)
+    assert r.best_profit == 33
+
+
+def test_each_operator_pair_runs():
+    for d in DESTROY:
+        for rp in REPAIR:
+            r = alns_solve(crowded(), time_limit=5, max_iters=30, seed=1, destroy=(d,), repair=(rp,))
+            assert r.evaluation.feasible, (d, rp)
+
+
+def test_sa_variant_and_reproducibility():
+    a = alns_solve(crowded(), time_limit=5, max_iters=100, seed=7, **SA_CONFIG)
+    b = alns_solve(crowded(), time_limit=5, max_iters=100, seed=7, **SA_CONFIG)
+    assert a.evaluation.feasible
+    assert a.history["candidate"] == b.history["candidate"]
+    assert set(a.history["destroy"]) == {"random"} and set(a.history["repair"]) == {"greedy"}
+
+
+def test_weights_are_recorded():
+    r = alns_solve(crowded(), time_limit=5, max_iters=250, seed=0, segment=50)
+    assert r.weights["iteration"] == [50, 100, 150, 200, 250]
+    assert set(r.weights["destroy"][0]) == set(DESTROY)

@@ -1,1 +1,173 @@
-"""Gurobi 경로 기반 MIP. 단계 2."""
+"""Gurobi 정확해법. 두 가지 정식화. 단계 2.
+
+둘 다 촬영 기회 네트워크(Δt 격자) 위에서 푼다. 변수 y_v = 노드 v를 고르면 1.
+공통 제약: 요청당 최대 한 번, 궤도당 전력과 저장 한도.
+
+- conflict (충돌 쌍 모형): 함께 고를 수 없는 노드 쌍마다 y_u + y_v <= 1.
+- path (경로 모형): 연달아 찍는 쌍을 간선 변수로 둔다. 가까운 간선만 변수로 만들고,
+  항상 가능한 먼 이동은 시간순 대기 간선 사슬로 대신한다.
+"""
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+
+import numpy as np
+
+from .evaluate import Evaluation, evaluate
+from .instance import Instance, Solution
+from .network import Network, build_network
+
+
+@dataclass
+class MipResult:
+    model: str
+    solution: Solution
+    evaluation: Evaluation
+    objective: float  # 찾은 최선해의 값
+    bound: float  # 상한
+    gap: float
+    status: str
+    runtime: float  # Gurobi 풀이 시간 (초)
+    build_time: float  # 모형 생성 시간 (초)
+    n_vars: int
+    n_constrs: int
+    n_nodes: int
+    dt: float
+    threads: int
+
+
+def _common(m, gp, net: Network):
+    """노드 변수, 목적함수, 요청당 한 번, 궤도당 자원 제약."""
+    inst = net.instance
+    n = net.n_nodes
+    y = m.addMVar(n, vtype=gp.GRB.BINARY, name="y")
+    m.setObjective(net.profit @ y, gp.GRB.MAXIMIZE)
+
+    by_task: dict[int, list[int]] = defaultdict(list)
+    by_orbit: dict[int, list[int]] = defaultdict(list)
+    for v in range(n):
+        by_task[int(net.task[v])].append(v)
+        by_orbit[int(net.orbit[v])].append(v)
+    for nodes in by_task.values():
+        m.addConstr(y[nodes].sum() <= 1)
+    power = np.array([inst.tasks[int(i)].power for i in net.task])
+    data = np.array([inst.tasks[int(i)].data for i in net.task])
+    for nodes in by_orbit.values():
+        if power[nodes].sum() > inst.power_per_orbit:
+            m.addConstr(power[nodes] @ y[nodes] <= inst.power_per_orbit)
+        if data[nodes].sum() > inst.storage_per_orbit:
+            m.addConstr(data[nodes] @ y[nodes] <= inst.storage_per_orbit)
+    return y
+
+
+def _build_conflict(m, gp, net: Network):
+    y = _common(m, gp, net)
+    rows, cols = [], []
+    for u in range(net.n_nodes):
+        bad = net.conflicts(u)
+        if bad.size:
+            rows.append(np.full(bad.size, u, dtype=np.int32))
+            cols.append(bad.astype(np.int32))
+    if rows:
+        m.addConstr(y[np.concatenate(rows)] + y[np.concatenate(cols)] <= 1)
+    return y
+
+
+def _build_path(m, gp, net: Network):
+    if net.instance.initial_attitude is not None:
+        raise NotImplementedError("path model assumes no initial attitude")
+    y = _common(m, gp, net)
+    n = net.n_nodes
+
+    # 간선 목록: (나가는 곳, 들어가는 곳). 노드는 0..n-1, 대기 사슬의 k번째 칸은 n+k.
+    # 사슬 칸 k는 "노드 k의 시작 시각까지 기다린 상태"이다. 칸 n은 종료.
+    tails: list[int] = []
+    heads: list[int] = []
+    for u in range(n):
+        near = net.near_successors(u)
+        tails.extend([u] * near.size)
+        heads.extend(near.tolist())
+        _, far = net._split(u)
+        tails.append(u)  # 촬영 뒤 대기 사슬로 들어간다 (far == n이면 곧바로 종료)
+        heads.append(n + far)
+    for k in range(n):
+        tails.append(n + k)  # 사슬에서 노드 k를 시작한다
+        heads.append(k)
+        tails.append(n + k)  # 다음 칸까지 기다린다
+        heads.append(n + k + 1)
+
+    x = m.addMVar(len(tails), vtype=gp.GRB.BINARY, name="x")
+    out_of: dict[int, list[int]] = defaultdict(list)
+    into: dict[int, list[int]] = defaultdict(list)
+    for e, (a, b) in enumerate(zip(tails, heads)):
+        out_of[a].append(e)
+        into[b].append(e)
+
+    for v in range(n):
+        m.addConstr(x[into[v]].sum() == y[v])
+        m.addConstr(x[out_of[v]].sum() == y[v])
+    # 사슬: 시작 칸에서 흐름 1이 나가고, 중간 칸은 들어온 만큼 나간다.
+    m.addConstr(x[out_of[n]].sum() - (x[into[n]].sum() if into[n] else 0) == 1)
+    for k in range(1, n):
+        m.addConstr(x[out_of[n + k]].sum() == x[into[n + k]].sum())
+    return y
+
+
+_BUILDERS = {"conflict": _build_conflict, "path": _build_path}
+
+
+def solve(
+    instance: Instance,
+    model: str = "conflict",
+    *,
+    dt: float = 10.0,
+    time_limit: float = 3600.0,
+    mip_gap: float = 1e-4,
+    threads: int = 0,
+    verbose: bool = False,
+    network: Network | None = None,
+    env=None,
+) -> MipResult:
+    import gurobipy as gp
+
+    net = network if network is not None else build_network(instance, dt)
+    own_env = env is None
+    if own_env:
+        env = gp.Env(empty=True)
+        env.setParam("OutputFlag", 1 if verbose else 0)
+        env.start()
+    try:
+        t0 = time.time()
+        m = gp.Model(f"aeos_{model}", env=env)
+        y = _BUILDERS[model](m, gp, net)
+        m.Params.TimeLimit = time_limit
+        m.Params.MIPGap = mip_gap
+        m.Params.Threads = threads
+        m.update()
+        build_time = time.time() - t0
+        m.optimize()
+
+        chosen = np.flatnonzero(y.X > 0.5) if m.SolCount else np.zeros(0, dtype=int)
+        solution = Solution([net.observation(int(v)) for v in chosen])
+        status = {gp.GRB.OPTIMAL: "optimal", gp.GRB.TIME_LIMIT: "time_limit"}.get(m.Status, str(m.Status))
+        return MipResult(
+            model=model,
+            solution=solution,
+            evaluation=evaluate(instance, solution),
+            objective=float(m.ObjVal) if m.SolCount else float("nan"),
+            bound=float(m.ObjBound),
+            gap=float(m.MIPGap) if m.SolCount else float("inf"),
+            status=status,
+            runtime=float(m.Runtime),
+            build_time=build_time,
+            n_vars=m.NumVars,
+            n_constrs=m.NumConstrs,
+            n_nodes=net.n_nodes,
+            dt=net.dt,
+            threads=int(m.Params.Threads),
+        )
+    finally:
+        if own_env:
+            env.dispose()

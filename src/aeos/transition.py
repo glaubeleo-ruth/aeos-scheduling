@@ -39,3 +39,20 @@ def transition_time(dg: float, agility: str = "standard") -> float:
 def slew_time(a: Attitude, b: Attitude, agility: str = "standard") -> float:
     """자세 a에서 자세 b로 바꾸는 데 걸리는 시간(초)."""
     return transition_time(delta_g(a, b), agility)
+
+
+def transition_time_array(dg, agility: str = "standard"):
+    """transition_time의 배열 버전. dg는 numpy 배열."""
+    import numpy as np
+
+    try:
+        v1, v2, v3, v4 = AGILITY_PROFILES[agility]
+    except KeyError:
+        raise ValueError(f"unknown agility profile: {agility}") from None
+    dg = np.asarray(dg, dtype=float)
+    return np.where(
+        dg <= 10.0, _SMALL,
+        np.where(dg <= 30.0, _BASE[0] + dg / v1,
+                 np.where(dg <= 60.0, _BASE[1] + dg / v2,
+                          np.where(dg <= 90.0, _BASE[2] + dg / v3, _BASE[3] + dg / v4))),
+    )
