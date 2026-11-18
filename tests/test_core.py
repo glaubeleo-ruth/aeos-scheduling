@@ -293,3 +293,91 @@ def test_weights_are_recorded():
     r = alns_solve(crowded(), time_limit=5, max_iters=250, seed=0, segment=50)
     assert r.weights["iteration"] == [50, 100, 150, 200, 250]
     assert set(r.weights["destroy"][0]) == set(DESTROY)
+
+
+# ---------- 궤도별 정확 수리 ----------
+
+from aeos.alns import _Index, _orbit_best, _repair_orbit
+
+
+def trap():
+    """A(이익 10)를 넣으면 B, C(이익 6씩)가 시간이 안 맞는다. 우선순위 순 탐욕은 10, 최적은 B + C = 12.
+
+    궤도 1에는 다른 요청 D가 있어 궤도를 하나만 고쳐도 되는지 본다.
+    """
+    tasks = (
+        Task("A", priority=10, duration=30, data=1, power=1, windows=(window("A", 100, 140, 0),)),
+        Task("B", priority=6, duration=10, data=1, power=1, windows=(window("B", 100, 120, 0),)),
+        Task("C", priority=6, duration=10, data=1, power=1, windows=(window("C", 130, 150, 0),)),
+        Task("D", priority=1, duration=10, data=1, power=1, windows=(window("D", 5000, 5100, 0, orbit=1),)),
+    )
+    return Instance("trap", tasks, 10800, float("inf"), 2.0)
+
+
+def test_greedy_falls_into_the_trap():
+    assert greedy_schedule(trap(), "priority").profit == 11
+
+
+def test_orbit_best_finds_the_better_combination():
+    inst = trap()
+    s = Schedule(inst)
+    best = _orbit_best(s, [(t, t.windows[0]) for t in inst.tasks[:3]], max_labels=100)
+    assert best[0] == 12
+    assert sorted(t.id for t, _, _ in best[1]) == ["B", "C"]
+
+
+def test_repair_orbit_escapes_and_stays_feasible():
+    inst = trap()
+    s = greedy_schedule(inst, "priority")
+    index = _Index(inst)
+    cands = index.candidates(s, {0})
+    _repair_orbit(s, cands, np.random.default_rng(0), index)
+    ev = evaluate(inst, s.solution())
+    assert ev.feasible, ev.violations
+    assert s.profit == ev.profit == 13
+
+
+def test_repair_orbit_respects_fixed_neighbours():
+    # 궤도 0 바로 뒤에 다른 궤도의 촬영 E가 있으면 C가 끝난 뒤 E로 돌릴 시간이 모자라다
+    inst = trap()
+    e = Task("E", priority=50, duration=10, data=1, power=1, windows=(window("E", 151, 170, 60, orbit=2),))
+    inst = Instance("trap+E", inst.tasks + (e,), 10800, float("inf"), 2.0)
+    s = Schedule(inst)
+    s.insert(e, e.windows[0], 151)
+    best = _orbit_best(s, [(t, t.windows[0]) for t in inst.tasks[:3]], max_labels=100)
+    assert "C" not in {t.id for t, _, _ in best[1]}
+    for task, w, t in best[1]:
+        s.insert(task, w, t)
+    assert evaluate(inst, s.solution()).feasible
+
+
+def test_alns_with_orbit_repair_beats_the_trap():
+    r = alns_solve(trap(), time_limit=5, max_iters=20, seed=0, repair=("orbit",))
+    assert r.evaluation.feasible and r.best_profit == 13
+
+
+def test_orbit_best_handles_shots_of_other_orbits_in_between():
+    # 다른 궤도의 촬영 F가 B와 C 사이(125~135초)에 고정되어 있으면 C는 못 넣는다
+    inst = trap()
+    f = Task("F", priority=50, duration=10, data=1, power=1, windows=(window("F", 125, 135, 0, orbit=3),))
+    inst = Instance("trap+F", inst.tasks + (f,), 10800, float("inf"), 2.0)
+    s = Schedule(inst)
+    s.insert(f, f.windows[0], 125)
+    best = _orbit_best(s, [(t, t.windows[0]) for t in inst.tasks[:3]], max_labels=100)
+    assert [t.id for t, _, _ in best[1]] == ["B"]
+    for task, w, t in best[1]:
+        s.insert(task, w, t)
+    assert evaluate(inst, s.solution()).feasible
+
+
+def test_stall_triggers_orbit_sweep_and_escapes_the_trap():
+    # 수리 연산자는 탐욕뿐이라 11에 갇힌다. 정체 5회 뒤 궤도 훑기가 13으로 끌어올린다
+    r = alns_solve(trap(), time_limit=5, max_iters=30, seed=0, repair=("greedy",), local_search=False, init_key="priority", orbit_sweep_after=5)
+    assert r.evaluation.feasible and r.best_profit == 13
+    sw = r.history["sweeps"]
+    assert sw["iteration"] and sw["after"][0] > sw["before"][0]
+
+
+def test_sweep_can_be_turned_off():
+    r = alns_solve(trap(), time_limit=5, max_iters=30, seed=0, repair=("greedy",), init_key="priority", orbit_sweep_after=None)
+    assert r.history["sweeps"]["iteration"] == []
