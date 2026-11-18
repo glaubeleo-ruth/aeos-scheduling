@@ -238,3 +238,83 @@ def load_eosbench(
             "windows_too_short": n_short,
         },
     )
+
+
+# ---------- 다중 위성 ----------
+
+SATELLITE_OFFSET = 10_000_000.0  # 위성마다 시간축을 이만큼 (초) 떼어 놓는다. 계획 기간(최대 7일 = 604,800초)보다 훨씬 길다
+ORBIT_OFFSET = 100_000  # 위성 s의 궤도 번호 = s * ORBIT_OFFSET + 원래 궤도 번호
+
+
+def load_eosbench_multi(
+    path: str | Path | Sequence[str | Path],
+    *,
+    satellites: Sequence[int] | None = None,
+    start_h: float = 0.0,
+    end_h: float | None = None,
+    agility: str = "standard",
+) -> Instance:
+    """EOS-Bench 다중 위성 시나리오에서, 여러 위성을 한 인스턴스로 합친다.
+
+    위성 s의 시간창은 시간축에서 s * SATELLITE_OFFSET초 뒤로, 궤도 번호는 s * ORBIT_OFFSET 뒤로 옮긴다.
+    위성끼리는 시간이 멀리 떨어져 서로 전환 시간 제약을 주지 않고, 궤도별 자원 한도도 위성마다 따로 걸린다.
+    요청 하나의 시간창은 모든 위성의 것을 합친다. 그래서 "요청은 많아야 한 번 촬영"이 그대로 지켜지고,
+    일정표, 평가기, 탐욕, ALNS, MIP를 고치지 않고 쓸 수 있다. 위성 배정은 시간창 선택으로 정해진다.
+
+    위성들의 센서(전력·데이터량)와 자원 한도가 같아야 한다 (다르면 ValueError).
+    satellite_of(window)와 local_time(window, t)로 원래 위성과 시각을 되찾는다.
+    """
+    paths = [Path(path)] if isinstance(path, (str, Path)) else [Path(p) for p in path]
+    raw = json.loads(paths[0].read_text())
+    sats = list(range(len(raw["satellites"]))) if satellites is None else list(satellites)
+    path = paths[0] if len(paths) == 1 else paths  # 여러 파일이면 load_eosbench가 요청을 합친다
+    singles = [load_eosbench(path, start_h=start_h, end_h=end_h, agility=agility, satellite=s, drop_unreachable=False)
+               for s in sats]
+    base = singles[0]
+    for inst in singles[1:]:
+        for a, b in zip(base.tasks, inst.tasks):
+            if (a.id, a.priority, a.duration, a.data, a.power) != (b.id, b.priority, b.duration, b.data, b.power):
+                raise ValueError(f"satellites differ for task {a.id}: sensors or missions do not match")
+        if (inst.storage_per_orbit, inst.power_per_orbit) != (base.storage_per_orbit, base.power_per_orbit):
+            raise ValueError("satellites have different resource limits")
+
+    tasks = []
+    for parts in zip(*(inst.tasks for inst in singles)):
+        windows = []
+        for s, task in zip(sats, parts):
+            off = s * SATELLITE_OFFSET
+            for w in task.windows:
+                windows.append(Window(
+                    task_id=w.task_id, index=len(windows), orbit=s * ORBIT_OFFSET + w.orbit,
+                    start=w.start + off, end=w.end + off, times=w.times + off,
+                    roll=w.roll, pitch=w.pitch, yaw=w.yaw,
+                ))
+        if windows:
+            tasks.append(Task(id=parts[0].id, priority=parts[0].priority, duration=parts[0].duration,
+                              data=parts[0].data, power=parts[0].power, windows=tuple(windows)))
+    return Instance(
+        name=f"{base.name.rsplit('_', 1)[0]}_sats{''.join(map(str, sats))}_{start_h:g}h-{base.meta['end_s'] / 3600:g}h",
+        tasks=tuple(tasks),
+        horizon=base.horizon,
+        storage_per_orbit=base.storage_per_orbit,
+        power_per_orbit=base.power_per_orbit,
+        agility=agility,
+        meta={
+            "sources": [p.name for p in paths],
+            "satellites": [inst.meta["satellite"] for inst in singles],
+            "satellite_index": sats,
+            "start_s": base.meta["start_s"],
+            "end_s": base.meta["end_s"],
+            "missions_total": base.meta["missions_total"],
+        },
+    )
+
+
+def satellite_of(window: Window) -> int:
+    """다중 위성 인스턴스의 시간창이 속한 위성 번호 (원래 시나리오의 번호)."""
+    return window.orbit // ORBIT_OFFSET
+
+
+def local_time(window: Window, t: float) -> float:
+    """다중 위성 인스턴스의 시각 t를 그 위성의 원래 시각(시나리오 시작 후 초)으로 되돌린다."""
+    return t - satellite_of(window) * SATELLITE_OFFSET

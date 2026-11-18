@@ -381,3 +381,67 @@ def test_stall_triggers_orbit_sweep_and_escapes_the_trap():
 def test_sweep_can_be_turned_off():
     r = alns_solve(trap(), time_limit=5, max_iters=30, seed=0, repair=("greedy",), init_key="priority", orbit_sweep_after=None)
     assert r.history["sweeps"]["iteration"] == []
+
+
+# ---------- 다중 위성 ----------
+
+import json as _json
+
+from aeos.instance import SATELLITE_OFFSET, load_eosbench_multi, local_time, satellite_of
+
+
+def _scenario(tmp_path, power=(50.0, 50.0)):
+    """위성 2대, 요청 2개. 요청 m1은 두 위성 모두에서, m2는 위성 1에서만 보인다."""
+    def sat(i, p):
+        return {"id": f"S{i}", "orbital_params": {}, "maneuverability_capability": {},
+                "observation_capability": {"sensors": [{"sensor_id": f"S{i}_sensor", "data_rate_Mbps": 0.1,
+                                                        "power_consumption_W": p}]},
+                "satellite_specs": {"max_data_storage_GB": 1000.0, "max_power_W": 500.0}}
+
+    def win(start, end, orbit):
+        n = end - start + 1
+        return {"start_time": f"2025-11-18T12:00:{start:02d}", "end_time": f"2025-11-18T12:00:{end:02d}",
+                "orbit_number": orbit, "agile_data": {"roll_angles": [0.0] * n, "pitch_angles": [0.0] * n,
+                                                      "yaw_angles": [0.0] * n}}
+
+    raw = {
+        "metadata": {"creation_time": "2025-11-18T12:00:00", "duration": 3600},
+        "satellites": [sat(0, power[0]), sat(1, power[1])],
+        "missions": [{"id": "m1", "priority": 5, "observation_requirement": {"duration_s": 5}},
+                     {"id": "m2", "priority": 3, "observation_requirement": {"duration_s": 5}}],
+        "observation_windows": [
+            {"satellite_id": "S0", "mission_id": "m1", "time_windows": [win(10, 20, 1)]},
+            {"satellite_id": "S1", "mission_id": "m1", "time_windows": [win(10, 20, 7)]},
+            {"satellite_id": "S1", "mission_id": "m2", "time_windows": [win(12, 22, 7)]},
+        ],
+    }
+    p = tmp_path / "Sats2_M2_test.json"
+    p.write_text(_json.dumps(raw))
+    return p
+
+
+def test_multi_loader_merges_windows_per_task(tmp_path):
+    inst = load_eosbench_multi(_scenario(tmp_path))
+    m1, m2 = inst.task("m1"), inst.task("m2")
+    assert [satellite_of(w) for w in m1.windows] == [0, 1] and [satellite_of(w) for w in m2.windows] == [1]
+    w = m1.windows[1]
+    assert w.start == 10 + SATELLITE_OFFSET and local_time(w, w.start) == 10
+    assert len({w.orbit for t in inst.tasks for w in t.windows}) == 2  # 위성마다 궤도가 따로다
+    assert inst.meta["satellites"] == ["S0", "S1"]
+
+
+def test_multi_satellite_uses_both_satellites_and_each_task_once(tmp_path):
+    # 위성 1 혼자서는 m1과 m2가 시간이 겹쳐 하나만 찍는다. 위성 둘이면 둘 다 찍는다
+    inst = load_eosbench_multi(_scenario(tmp_path))
+    s = greedy_schedule(inst, "priority")
+    ev = evaluate(inst, s.solution())
+    assert ev.feasible, ev.violations
+    assert s.profit == 8 and len(s) == 2
+    assert {satellite_of(inst.task(o.task_id).windows[o.window]) for o in s.obs} == {0, 1}
+    one = load_eosbench_multi(_scenario(tmp_path), satellites=[1])
+    assert greedy_schedule(one, "priority").profit == 5
+
+
+def test_multi_loader_rejects_different_sensors(tmp_path):
+    with pytest.raises(ValueError):
+        load_eosbench_multi(_scenario(tmp_path, power=(50.0, 60.0)))
