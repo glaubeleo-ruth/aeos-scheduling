@@ -18,7 +18,7 @@ import numpy as np
 from .evaluate import Evaluation, evaluate
 from .greedy import greedy_schedule
 from .instance import Instance, Solution, Task, Window
-from .schedule import EPS, Schedule
+from .schedule import EPS, Schedule, from_solution
 from .transition import transition_time_array
 
 DESTROY = ("random", "worst", "orbit", "related")
@@ -41,6 +41,7 @@ class AlnsConfig:
     local_search: bool = True
     swap_tries: int = 20
     init_key: str = "ratio"
+    initial: Solution | None = None  # 주면 탐욕 대신 이 해에서 시작한다 (예: 라그랑주 휴리스틱의 해)
     seed: int = 0
     # 정체 때 궤도 훑기: 최고해가 이만큼 반복 동안 안 바뀌면 지금 해의 궤도를 sweep_orbits개 정확히 다시 푼다.
     # None이면 쓰지 않는다. 궤도 MIP는 Gurobi가 있을 때 Δt=orbit_dt초 격자로 푼다 (없으면 라벨 DP)
@@ -261,8 +262,10 @@ def _orbit_best(schedule: Schedule, pairs, max_labels: int):
 _GRB = {}  # 프로세스마다 Gurobi 환경 하나 (만들 때 라이선스 확인이 느리다)
 
 
-def _orbit_best_mip(schedule: Schedule, pairs, dt: float):
+def _orbit_best_mip(schedule: Schedule, pairs, dt: float, time_limit: float = 5.0):
     """궤도 하나를 충돌 쌍 MIP(Δt 격자)로 정확히 푼다. Gurobi가 없으면 None.
+
+    time_limit초 안에 못 풀면 그때까지의 최선해를 돌려준다 (궤도에 촬영이 수십 장이면 오래 걸린다, E10).
 
     다른 궤도의 고정 촬영은 모형에 넣지 않는다. 대신 _repair_orbit이 넣을 때 하나씩 검사한다.
     """
@@ -284,7 +287,7 @@ def _orbit_best_mip(schedule: Schedule, pairs, dt: float):
         by_id.setdefault(task.id, (task, []))[1].append(w)
     sub = replace(schedule.instance, tasks=tuple(replace(t, windows=tuple(ws)) for t, ws in by_id.values()),
                   name="orbit")
-    r = mip_solve(sub, "conflict", dt=dt, threads=1, env=_GRB["env"])
+    r = mip_solve(sub, "conflict", dt=dt, threads=1, env=_GRB["env"], time_limit=max(time_limit, 0.01))
     chosen = []
     for o in r.solution.observations:
         task, ws = by_id[o.task_id]
@@ -293,7 +296,8 @@ def _orbit_best_mip(schedule: Schedule, pairs, dt: float):
     return sum(t.priority for t, _, _ in chosen), sorted(chosen, key=lambda c: c[2])
 
 
-def _reopt_orbit(schedule: Schedule, index: "_Index", k: int, dt: float = 5.0, max_labels: int = 4) -> float:
+def _reopt_orbit(schedule: Schedule, index: "_Index", k: int, dt: float = 5.0, max_labels: int = 4,
+                 time_limit: float = 5.0) -> float:
     """궤도 k의 촬영을 모두 빼고 최선의 조합으로 다시 채운다. 늘어난 이익을 돌려준다 (못 고치면 0).
 
     Gurobi가 있으면 궤도 MIP(Δt=dt초)로, 없으면 라벨 DP로 푼다.
@@ -306,7 +310,7 @@ def _reopt_orbit(schedule: Schedule, index: "_Index", k: int, dt: float = 5.0, m
     pairs = [(t, w) for t, w in index.by_orbit.get(k, ()) if t.id not in schedule.by_task]
     res = None
     if pairs:
-        res = _orbit_best_mip(schedule, pairs, dt)
+        res = _orbit_best_mip(schedule, pairs, dt, time_limit)
         if res is None:
             res = _orbit_best(schedule, pairs, max_labels)
     ok = res is not None and res[0] >= old_profit - EPS
@@ -350,7 +354,7 @@ def _orbit_sweep(schedule: Schedule, index: "_Index", n_orbits: int, deadline: f
     for k in sorted(demand, key=lambda o: -demand[o])[:n_orbits]:
         if time.time() >= deadline:
             break
-        if _reopt_orbit(schedule, index, k, dt) > EPS:
+        if _reopt_orbit(schedule, index, k, dt, time_limit=min(5.0, deadline - time.time())) > EPS:
             changed.append(k)
     return changed
 
@@ -397,7 +401,7 @@ def solve(instance: Instance, config: AlnsConfig | None = None, **overrides) -> 
     index = _Index(instance)
     t0 = time.time()
 
-    cur = greedy_schedule(instance, cfg.init_key)
+    cur = greedy_schedule(instance, cfg.init_key) if cfg.initial is None else from_solution(instance, cfg.initial)
     best = cur.copy()
     initial = cur.profit
     temp0 = max(cfg.accept_worse * max(cur.profit, 1.0) / math.log(2.0), 1e-9)

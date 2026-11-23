@@ -4,6 +4,9 @@
 공통 제약: 요청당 최대 한 번, 궤도당 전력과 저장 한도.
 
 - conflict (충돌 쌍 모형): 함께 고를 수 없는 노드 쌍마다 y_u + y_v <= 1.
+- clique (묶은 충돌 모형): 노드 u와 다른 시간창 B에 대해, u와 충돌하는 B의 노드 S를 묶어 y_u + sum_{v in S} y_v <= 1.
+  B의 노드는 같은 요청이라 어차피 하나만 고를 수 있으므로 유효하고, 정수해 집합은 conflict와 같다.
+  행 수가 3~4배 줄고 LP는 같거나 더 강하다. 희소 행렬로 한 번에 넣어 모형 구성이 빠르다 (E13).
 - path (경로 모형): 연달아 찍는 쌍을 간선 변수로 둔다. 가까운 간선만 변수로 만들고,
   항상 가능한 먼 이동은 시간순 대기 간선 사슬로 대신한다.
 """
@@ -12,6 +15,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -115,7 +119,68 @@ def _build_path(m, gp, net: Network):
     return y
 
 
-_BUILDERS = {"conflict": _build_conflict, "path": _build_path}
+def clique_rows(net: Network) -> tuple[np.ndarray, np.ndarray, int]:
+    """묶은 충돌 제약의 (행 번호, 노드) 목록과 행 수. 행마다 계수는 모두 1, 우변은 1."""
+    R, C = net.conflict_pairs()
+    if R.size == 0:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64), 0
+    # 시간창 번호를 (요청, 시간창) 쌍마다 하나로 만든다
+    _, gid = np.unique(net.task.astype(np.int64) * (int(net.window.max()) + 1) + net.window, return_inverse=True)
+    key = R.astype(np.int64) * (int(gid.max()) + 1) + gid[C]
+    o = np.argsort(key, kind="stable")
+    key, R, C = key[o], R[o], C[o]
+    first = np.r_[True, key[1:] != key[:-1]]
+    row_of_pair = np.cumsum(first) - 1
+    n_rows = int(row_of_pair[-1]) + 1
+    rows = np.concatenate([row_of_pair, np.arange(n_rows)])
+    cols = np.concatenate([C, R[first]]).astype(np.int64)
+    return rows, cols, n_rows
+
+
+def _build_clique(m, gp, net: Network):
+    import scipy.sparse as sp
+
+    y = _common(m, gp, net)
+    rows, cols, n_rows = clique_rows(net)
+    if n_rows:
+        A = sp.csr_matrix((np.ones(rows.size), (rows, cols)), shape=(n_rows, net.n_nodes))
+        m.addMConstr(A, y, gp.GRB.LESS_EQUAL, np.ones(n_rows))
+    return y
+
+
+def snap_start(net: Network, solution: Solution) -> np.ndarray:
+    """연속 시각의 해를 Δt 격자 노드로 옮긴다 (시간창 안에서 같거나 늦은 첫 노드). 겹치게 된 노드는 뒤의 것을 뺀다.
+
+    결과는 conflict·clique 모형에서 가능해다 (요청당 한 번, 고른 집합이 줄기만 하므로 자원 한도도 지킨다).
+    """
+    idx = {t.id: i for i, t in enumerate(net.instance.tasks)}
+    groups: dict[tuple[int, int], np.ndarray] = {}
+    order = np.lexsort((net.start, net.window, net.task))
+    keys = np.stack([net.task[order], net.window[order]], 1)
+    cut = np.flatnonzero(np.r_[True, (keys[1:] != keys[:-1]).any(1), True])
+    for a, b in zip(cut[:-1], cut[1:]):
+        groups[(int(keys[a, 0]), int(keys[a, 1]))] = order[a:b]
+    picked = []
+    for ob in solution.observations:
+        nodes = groups.get((idx[ob.task_id], ob.window))
+        if nodes is None:
+            continue
+        j = int(np.searchsorted(net.start[nodes], ob.start - EPS_SNAP, side="left"))
+        if j < nodes.size:
+            picked.append(int(nodes[j]))
+    banned: set[int] = set()
+    kept = []
+    for u in sorted(picked, key=lambda v: net.start[v]):
+        if u in banned:
+            continue
+        kept.append(u)
+        banned.update(net.conflicts(u).tolist())
+    return np.array(kept, dtype=int)
+
+
+EPS_SNAP = 1e-6
+
+_BUILDERS = {"conflict": _build_conflict, "path": _build_path, "clique": _build_clique}
 
 
 def solve(
@@ -129,7 +194,20 @@ def solve(
     verbose: bool = False,
     network: Network | None = None,
     env=None,
+    log_file: str | Path | None = None,
+    trace: list | None = None,
+    trace_every: float = 5.0,
+    start: Solution | None = None,
+    params: dict | None = None,
 ) -> MipResult:
+    """log_file: Gurobi 로그를 이 파일에 덧붙인다 (폴더는 만들어 준다). verbose와 따로 동작한다.
+
+    trace: 리스트를 주면 풀이 중 (시각 초, 현재 최선해, 상한)을 덧붙인다. 시각은 optimize 시작부터 (모형 구성 시간 제외).
+        새 최선해가 나올 때마다, 그리고 분기 중에는 trace_every초마다 한 줄. 최선해가 없으면 None.
+        "Gurobi가 T초 안에 얼마나 좋은 해를 내나"를 로그 파싱 없이 정확히 잰다 (E12).
+    start: 시작해 (예: 탐욕). 격자 노드로 옮겨 MIP start로 준다 (snap_start). 옮기는 시간은 build_time에 들어간다.
+    params: Gurobi 파라미터를 더 준다 (예: {"MIPFocus": 1}).
+    """
     import gurobipy as gp
 
     net = network if network is not None else build_network(instance, dt)
@@ -141,13 +219,45 @@ def solve(
     try:
         t0 = time.time()
         m = gp.Model(f"aeos_{model}", env=env)
+        if log_file is not None:
+            Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+            m.Params.OutputFlag = 1  # 0이면 로그 파일에도 안 쓴다
+            m.Params.LogToConsole = 1 if verbose else 0
+            m.Params.LogFile = str(log_file)
         y = _BUILDERS[model](m, gp, net)
         m.Params.TimeLimit = time_limit
         m.Params.MIPGap = mip_gap
         m.Params.Threads = threads
+        for name, value in (params or {}).items():
+            m.setParam(name, value)
+        if start is not None:
+            init = np.zeros(net.n_nodes)
+            init[snap_start(net, start)] = 1.0
+            y.Start = init
         m.update()
         build_time = time.time() - t0
-        m.optimize()
+        if trace is None:
+            m.optimize()
+        else:
+            GRB = gp.GRB
+            last = [-trace_every]
+
+            def _cb(model, where):
+                if where == GRB.Callback.MIPSOL:
+                    t = model.cbGet(GRB.Callback.RUNTIME)
+                    obj = model.cbGet(GRB.Callback.MIPSOL_OBJ)
+                    best = max(obj, model.cbGet(GRB.Callback.MIPSOL_OBJBST))
+                    trace.append((t, best, model.cbGet(GRB.Callback.MIPSOL_OBJBND)))
+                elif where == GRB.Callback.MIP:
+                    t = model.cbGet(GRB.Callback.RUNTIME)
+                    if t - last[0] >= trace_every:
+                        last[0] = t
+                        n_sol = model.cbGet(GRB.Callback.MIP_SOLCNT)
+                        best = model.cbGet(GRB.Callback.MIP_OBJBST) if n_sol else None
+                        trace.append((t, best, model.cbGet(GRB.Callback.MIP_OBJBND)))
+
+            m.optimize(_cb)
+            trace.append((float(m.Runtime), float(m.ObjVal) if m.SolCount else None, float(m.ObjBound)))
 
         chosen = np.flatnonzero(y.X > 0.5) if m.SolCount else np.zeros(0, dtype=int)
         solution = Solution([net.observation(int(v)) for v in chosen])

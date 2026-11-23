@@ -126,3 +126,15 @@ class Schedule:
                 self.insert(task, w, t)
                 return True
         return False
+
+
+def from_solution(instance: Instance, solution: Solution) -> Schedule:
+    """가능해 solution을 일정표로 옮긴다. 넣을 수 없는 촬영이 있으면 ValueError."""
+    sched = Schedule(instance)
+    for o in sorted(solution.observations, key=lambda o: o.start):
+        task = instance.task(o.task_id)
+        w = task.windows[o.window]
+        if not np.any(np.abs(sched.feasible_starts(task, w) - o.start) <= EPS):
+            raise ValueError(f"observation of {o.task_id} at {o.start} is not feasible")
+        sched.insert(task, w, o.start)
+    return sched

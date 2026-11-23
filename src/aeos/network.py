@@ -85,6 +85,31 @@ class Network:
         ok = self.end[u] + need <= self.start[cand] + EPS
         return cand[~ok & (self.task[cand] != self.task[u])]
 
+    def conflict_pairs(self) -> tuple[np.ndarray, np.ndarray]:
+        """모든 충돌 쌍 (u, v), u < v. conflicts(u)를 모든 u에 대해 모은 것과 같은 집합이다.
+
+        u마다 도는 대신 간격 k = v - u마다 모든 u를 한꺼번에 계산한다. 반복 수는 가장 긴 후보 구간의 길이다.
+        """
+        n = self.n_nodes
+        far = np.searchsorted(self.start, self.end + self.tau_max - EPS, side="left")
+        length = far - np.arange(n) - 1
+        order = np.argsort(-length, kind="stable")  # 후보 구간이 긴 노드부터
+        sorted_len = length[order]
+        rows, cols = [], []
+        k_max = int(sorted_len[0]) if n else 0
+        for k in range(1, k_max + 1):
+            u = order[: int(np.searchsorted(-sorted_len, -k, side="right"))]  # 구간 길이가 k 이상인 노드
+            v = u + k
+            dg = np.abs(self.att_start[v] - self.att_end[u]).sum(axis=1)
+            need = transition_time_array(dg, self.instance.agility)
+            bad = (self.end[u] + need > self.start[v] + EPS) & (self.task[v] != self.task[u])
+            if bad.any():
+                rows.append(u[bad].astype(np.int32))
+                cols.append(v[bad].astype(np.int32))
+        if not rows:
+            return np.zeros(0, np.int32), np.zeros(0, np.int32)
+        return np.concatenate(rows), np.concatenate(cols)
+
     def count_shortcut_violations(self) -> dict:
         """u -> v -> w가 차례로 가능한데 u와 w는 직접 충돌하는 경우를 센다.
 

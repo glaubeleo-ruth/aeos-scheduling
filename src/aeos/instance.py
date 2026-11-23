@@ -129,6 +129,7 @@ def load_eosbench(
     agility: str = "standard",
     satellite: int = 0,
     drop_unreachable: bool = True,
+    _raws: Sequence[dict] | None = None,
 ) -> Instance:
     """EOS-Bench 시나리오 JSON에서 위성 한 대의 인스턴스를 만든다.
 
@@ -146,7 +147,7 @@ def load_eosbench(
     paths = [Path(path)] if isinstance(path, (str, Path)) else [Path(p) for p in path]
     if not paths:
         raise ValueError("no files given")
-    raws = [json.loads(p.read_text()) for p in paths]
+    raws = list(_raws) if _raws is not None else [json.loads(p.read_text()) for p in paths]
     merged = len(paths) > 1
 
     config = _satellite_config(raws[0], satellite)
@@ -161,6 +162,11 @@ def load_eosbench(
     total = float(raw["metadata"]["duration"])
     lo = start_h * 3600.0
     hi = total if end_h is None else min(total, end_h * 3600.0)
+    for p, r in zip(paths, raws):  # scripts/slice_data.py로 잘라 낸 파일: 남긴 구간 밖을 요청하면 시간창이 빠진다
+        cut = (r["metadata"].get("extra") or {}).get("sliced_s")
+        if cut and (lo < cut[0] or hi > cut[1]):
+            raise ValueError(f"{p.name} keeps only {cut[0] / 3600:g}h-{cut[1] / 3600:g}h, "
+                             f"but {lo / 3600:g}h-{hi / 3600:g}h was requested")
 
     sat = raw["satellites"][satellite]
     sat_id = sat["id"]
@@ -265,11 +271,13 @@ def load_eosbench_multi(
     satellite_of(window)와 local_time(window, t)로 원래 위성과 시각을 되찾는다.
     """
     paths = [Path(path)] if isinstance(path, (str, Path)) else [Path(p) for p in path]
-    raw = json.loads(paths[0].read_text())
-    sats = list(range(len(raw["satellites"]))) if satellites is None else list(satellites)
+    raws = [json.loads(p.read_text()) for p in paths]  # 한 번만 읽는다 (위성 20대 묶음은 파일 하나가 1.7GB)
+    sats = list(range(len(raws[0]["satellites"]))) if satellites is None else list(satellites)
     path = paths[0] if len(paths) == 1 else paths  # 여러 파일이면 load_eosbench가 요청을 합친다
-    singles = [load_eosbench(path, start_h=start_h, end_h=end_h, agility=agility, satellite=s, drop_unreachable=False)
+    singles = [load_eosbench(path, start_h=start_h, end_h=end_h, agility=agility, satellite=s, drop_unreachable=False,
+                             _raws=raws)
                for s in sats]
+    del raws
     base = singles[0]
     for inst in singles[1:]:
         for a, b in zip(base.tasks, inst.tasks):
