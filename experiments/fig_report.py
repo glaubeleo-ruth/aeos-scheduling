@@ -3,9 +3,9 @@
 사용 (저장소 루트에서):
     python experiments/fig_report.py solve      # LR-DP 60초로 해를 구해 캐시에 저장 (메모리 약 4GB)
     python experiments/fig_report.py figures    # 캐시와 E12·E13·E16 결과로 그림을 그린다
-결과: figures/fig1_map.png ~ fig8_curve.png (보고서 그림 번호와 같음)
+결과: figures/fig1_map.png ~ fig9_curve.png (보고서 그림 번호와 같음)
 
-A절 그림은 같은 인스턴스, 같은 해를 쓴다. fig3 (네트워크)와 fig1 오른쪽 (지도)은 같은 위성의 같은 궤도 구간이다.
+A절 그림은 같은 인스턴스, 같은 해를 쓴다. fig5 (네트워크)와 fig1 오른쪽 (지도)은 같은 위성의 같은 궤도 구간이다.
 B절 그림은 experiments/results/E12, E13, E16의 기록을 그대로 읽는다 (새로 재지 않음).
 """
 from __future__ import annotations
@@ -197,7 +197,7 @@ def fig_network(plt, inst, sol, sat, seg):
     fig.text(0.01, 0.005, "자료: EOS-Bench output_s20·output_re_s20, 24시간 0시 인스턴스. 행 = 요청, 회색 막대 = 시간창, "
              "점 = Δt=10초 촬영 시작 후보. 원 크기 = 우선순위.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.02, 1, 1))
-    fig.savefig(OUT / "fig3_network.png", dpi=170)
+    fig.savefig(OUT / "fig5_network.png", dpi=170)
     plt.close(fig)
     print("a1", sat_name, "orbit", orbit, "rows", len(tasks_here), "nodes", len(idx), "ok", n_ok, "bad", n_bad)
 
@@ -275,7 +275,7 @@ def fig_timeline(plt, inst, sol, shots):
     print("a2 sats per task", dict(zip(v2.tolist(), f2.tolist())))
     fig.text(0.01, 0.01, "자료: EOS-Bench, 24시간 0시 인스턴스 (요청 2,773건). 해: LR-DP 60초 (맥북 8스레드).", fontsize=8,
              color=C_MUTED)
-    fig.savefig(OUT / "fig4_timeline.png", dpi=170)
+    fig.savefig(OUT / "fig6_timeline.png", dpi=170)
     plt.close(fig)
     print("a2 example", ex.id, len(ex.windows), "full orbits", int((counts == 10).sum()), len(orbits))
 
@@ -345,7 +345,7 @@ def fig_map(plt, inst, sol, sat, seg, shots):
     sat_name = inst.meta["satellites"][inst.meta["satellite_index"].index(sat)]
     dur = seg[-1][1] - seg[0][1]
     ax2.set_title(f"확대: {sat_label(sat_name)}, 궤도 {seg[0][3] % ORBIT_OFFSET}\n"
-                  f"{len(seg)}장을 {dur:.0f}초 동안 (그림 3과 같은 구간)", loc="left", fontsize=11)
+                  f"{len(seg)}장을 {dur:.0f}초 동안 (그림 5와 같은 구간)", loc="left", fontsize=11)
     fig.text(0.01, 0.03, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건), 24시간 0시. "
              "해: LR-DP 60초 (맥북 8스레드). 위성 지상궤적은 그리지 않았다 (요청 좌표만 데이터에 있음).", fontsize=8, color=C_MUTED)
     fig.savefig(OUT / "fig1_map.png", dpi=170)
@@ -383,6 +383,70 @@ def repel(ax, xy_px, start, n_iter=200, min_d=16.0):
         if not moved:
             break
     return lab
+
+
+
+# ---------------------------------------------------------------- 자세와 전환 시간
+
+EXAMPLE = "cities_01:Seoul"
+
+
+def fig_attitude(plt, inst, sol):
+    """실제 요청 하나 (서울)의 시간창에서 시각에 따라 자세가 바뀌는 모습과 전환 시간 함수."""
+    from aeos.instance import local_time, satellite_of
+    from aeos.transition import transition_time
+
+    t = inst.task(EXAMPLE)
+    names = inst.meta["satellites"]
+    idx = inst.meta["satellite_index"]
+    shot = next((o for o in sol.observations if o.task_id == EXAMPLE), None)
+    print("example", t.id, "p", t.priority, "d", t.duration, "windows", len(t.windows))
+    for w in t.windows:
+        s_ = satellite_of(w)
+        a0, a1 = w.attitude(w.start), w.attitude(w.end)
+        print(f"  {sat_label(names[idx.index(s_)]):14s} orbit {w.orbit % 100000:3d} "
+              f"{local_time(w, w.start) / 3600:6.2f}h  {w.end - w.start:5.0f}s  "
+              f"roll {a0[0]:6.1f}->{a1[0]:6.1f} pitch {a0[1]:6.1f}->{a1[1]:6.1f} yaw {a0[2]:6.1f}->{a1[2]:6.1f}"
+              + ("   <== shot at +%.0fs" % (shot.start - w.start) if shot and shot.window == w.index else ""))
+    w = t.windows[shot.window] if shot else max(t.windows, key=lambda w_: w_.end - w_.start)
+
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.4), width_ratios=[1.15, 1])
+    tt = np.arange(w.start, w.end + 0.5, 1.0)
+    att = np.array([w.attitude(x) for x in tt])
+    x = tt - w.start
+    for k, (lab, c) in enumerate((("roll (좌우 기울기)", C_LRDP), ("pitch (앞뒤 기울기)", C_ALNS), ("yaw (회전)", C_GREEDY))):
+        a.plot(x, att[:, k], color=c, lw=2, label=lab)
+    for xx, txt in ((0, "일찍 찍으면"), (x[-1] - t.duration, "늦게 찍으면")):
+        at = w.attitude(w.start + xx)
+        a.axvline(xx, color=C_MUTED, lw=1, ls="--")
+        a.text(xx + (2 if xx == 0 else -2), 46, f"{txt}\nroll {at[0]:.0f}, pitch {at[1]:.0f}, yaw {at[2]:.0f} (도)",
+               fontsize=8, color=C_INK, ha="left" if xx == 0 else "right", va="top")
+    a.set_ylim(-50, 50)
+    a.axhline(0, color=C_MUTED, lw=0.6)
+    a.set_xlabel("시간창 시작 후 (초)")
+    a.set_ylabel("목표를 보기 위한 자세 (도)")
+    sat = sat_label(names[idx.index(satellite_of(w))])
+    a.set_title(f"서울을 {sat}에서 볼 때: 찍는 시각에 따라 자세가 다르다", loc="left", fontsize=11)
+    a.legend(fontsize=8, loc="lower left")
+
+    dg = np.linspace(0, 150, 601)
+    b.plot(dg, [transition_time(v, inst.agility) for v in dg], color=C_LRDP, lw=2)
+    for v, lab in ((8, "작은 기동"), (60, "왼쪽 30° → 오른쪽 30°"), (120, "큰 기동")):
+        tv = transition_time(v, inst.agility)
+        b.scatter([v], [tv], s=36, color=C_INK, zorder=4)
+        b.annotate(f"{lab}\n{v}° → {tv:.0f}초", (v, tv), xytext=(6, -22 if v != 8 else 8), textcoords="offset points",
+                   fontsize=8, color=C_INK)
+    for e in (10, 30, 60, 90):
+        b.axvline(e, color=C_GRID, lw=1)
+    b.set_xlabel("자세 변화량 Δg = |Δroll| + |Δpitch| + |Δyaw| (도)")
+    b.set_ylabel("자세 전환 시간 (초)")
+    b.set_title("자세를 많이 바꿀수록 다음 촬영까지 오래 기다린다", loc="left", fontsize=11)
+    b.set_ylim(0, 75)
+    fig.text(0.01, 0.01, f"자료: EOS-Bench 시간창의 1초 간격 자세 각도 (요청 '서울', 24시간 0시 인스턴스), 전환 시간 식은 EOS-Bench의 "
+             f"Standard-Agility 모델.", fontsize=8, color=C_MUTED)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(OUT / "fig2_attitude.png", dpi=170)
+    plt.close(fig)
 
 
 # ---------------------------------------------------------------- 개념도
@@ -467,7 +531,7 @@ def fig_concept(plt):
     fig.text(0.01, 0.01, "회색 막대 = 시간창, 회색 점 = 촬영 시작 후보 (노드), 굵은 선 = 위성마다 고른 경로 (해). "
              "간선은 같은 위성 안에서, 시간이 앞으로 가는 방향으로만 있다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig2_concept.png", dpi=170)
+    fig.savefig(OUT / "fig4_concept.png", dpi=170)
     plt.close(fig)
     print("concept done")
 
@@ -504,7 +568,7 @@ def fig_requests(plt, inst):
     fig.text(0.01, 0.01, f"자료: EOS-Bench, 24시간 0시 인스턴스 (시간창이 있는 요청 {inst.n_tasks:,}건: 분포 {int((~city).sum()):,}, "
              f"도시 {int(city.sum()):,}).", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
-    fig.savefig(OUT / "fig5_requests.png", dpi=170)
+    fig.savefig(OUT / "fig3_requests.png", dpi=170)
     plt.close(fig)
     print("requests: prio mean", pr.mean(), "dur", du.min(), du.max(), du.mean(), "nw", nw.mean(), np.median(nw),
           "city", int(city.sum()), "dist", int((~city).sum()))
@@ -591,7 +655,7 @@ def fig_scale(plt):
              "오른쪽 가로축은 노드 수 순서. 48h S16은 Gurobi 상한이 없어 자명한 상한 (우선순위 합 15,675) 대비 갭이다.",
              fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(OUT / "fig6_scale.png", dpi=170)
+    fig.savefig(OUT / "fig7_scale.png", dpi=170)
     plt.close(fig)
     print("b1 done")
 
@@ -642,7 +706,7 @@ def fig_curve(plt):
     fig.text(0.01, 0.01, "자료: experiments/results/E16 (Colab CPU 8코어). Gurobi는 60초까지 해가 없고, 66초부터 1200초 직전까지 "
              "탐욕 시작해 (5.4%) 그대로다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig8_curve.png", dpi=170)
+    fig.savefig(OUT / "fig9_curve.png", dpi=170)
     plt.close(fig)
     print("b2 done; grb trace", tr[:4].tolist(), tr[-3:].tolist())
 
@@ -689,7 +753,7 @@ def fig_gurobi_time(plt):
     fig.text(0.01, 0.01, "자료: experiments/results/E16. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한.", fontsize=8,
              color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig7_gurobi_time.png", dpi=170)
+    fig.savefig(OUT / "fig8_gurobi_time.png", dpi=170)
     plt.close(fig)
     for o in out:
         print("b3", o)
@@ -708,6 +772,7 @@ def cmd_figures(args):
         inst = load_instance()
         fig_requests(plt, inst)
         d, sol = load_solution(inst)
+        fig_attitude(plt, inst, sol)
         sat, seg, shots = pick_pass(inst, sol)
         fig_network(plt, inst, sol, sat, seg)
         fig_timeline(plt, inst, sol, shots)
