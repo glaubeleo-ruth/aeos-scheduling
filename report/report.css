@@ -195,14 +195,3 @@ h2.toc-head { margin-top: 0; }
   h2.summary, h2.toc-head { break-before: auto; }
 }
 
-/* 표지 그림 */
-.cover-fig { margin: 0 0 26px; }
-.cover-fig img { display: block; width: 100%; max-width: 100% !important; margin: 0; border-radius: 8px; }
-.cover-fig img.print-only { display: none; }
-.cover-fig figcaption { font-size: 12.5px; line-height: 1.6; color: var(--muted); margin-top: 8px; }
-@media print {
-  .cover-sub { margin-bottom: 16pt !important; }
-  .cover-fig { margin: 0 0 18pt; }
-  .cover-fig img.print-only { display: block !important; width: 100%; border-radius: 4px; }
-  .cover-fig figcaption { font-size: 8.5pt; margin-top: 5pt; }
-}
