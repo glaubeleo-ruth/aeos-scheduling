@@ -37,11 +37,6 @@ function Pandoc(doc)
     .. '<div class="cover-kind">' .. esc(text(m.kind) or "기말 프로젝트 보고서") .. "</div>"
     .. "<h1>" .. esc(title) .. "</h1>"
     .. (m.subtitle and ('<p class="cover-sub">' .. esc(text(m.subtitle)) .. "</p>") or "")
-    .. (m["cover-png"] and ('<figure class="cover-fig">'
-      .. (m["cover-gif"] and ('<img class="screen-only" src="' .. text(m["cover-gif"]) .. '" alt="위성 16대가 하루 동안 요청을 찍어 가는 모습">') or "")
-      .. '<img class="' .. (m["cover-gif"] and "print-only" or "") .. '" src="' .. text(m["cover-png"]) .. '" alt="위성 16대가 하루 동안 찍은 요청">'
-      .. (m["cover-caption"] and ("<figcaption>" .. esc(text(m["cover-caption"])) .. "</figcaption>") or "")
-      .. "</figure>") or "")
     .. '<table class="cover-info">' .. table.concat(info) .. "</table>"
     .. "</header>"
 

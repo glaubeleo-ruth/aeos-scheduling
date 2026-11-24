@@ -1,10 +1,7 @@
 ---
-report-title: "위성 16대의 촬영 경로 최적화"
+report-title: "다중 위성 기반 지구관측 촬영 계획 최적화"
 subtitle: "라그랑주 가격과 위성별 경로 동적계획법 (LR-DP)으로 세우는 지구관측위성 촬영 일정"
 kind: "최적화 수업 프로젝트 보고서"
-cover-gif: "../figures/fig0_hook.gif"
-cover-png: "../figures/fig0_hook.png"
-cover-caption: "위성 16대가 24시간 동안 지구를 훑으며 촬영 요청을 찍어 가는 모습. 실제 위성 궤도와 요청 (EOS-Bench)에 이 보고서의 해법 LR-DP가 세운 일정을 그렸다. 노란 점은 찍은 요청, 붉은 ×는 찍을 수 있는 장수가 모자라 버린 요청이다."
 # 아래 칸을 채우고 bash report/build.sh로 다시 만든다. "[...]"로 남은 칸은 표지에 노란색으로 표시된다
 course: "최적화응용"
 author: ""
@@ -464,7 +461,7 @@ C절의 LR-DP (라그랑주 가격 + 위성별 경로 DP)는 이 생각에서 �
 B절에서 본 이 문제의 성질은 세 가지다. 위성 하나의 경로는 사이클 없는 네트워크 위의 최장 경로라 정확히, 빠르게 풀린다 (A.6).
 위성들을 서로 묶는 것은 "요청당 1회"와 "궤도당 10장" 두 제약뿐이다. 그리고 LP 완화가 거의 정수해다 (B.5, 24h 0시에서 0.4%).
 그래서 이 프로젝트는 두 묶음 제약에 가격을 붙여 떼어 내고 (라그랑주 완화), 남은 위성별 문제를 동적계획법으로 정확히 푸는
-**LR-DP (Lagrangian Relaxation + Dynamic Programming)**를 제안 해법으로 골랐다. 고른 근거는 다음과 같다.
+**LR-DP (Lagrangian Relaxation + Dynamic Programming)**를 제안 해법으로 골랐다. 분류로는 라그랑주 휴리스틱 (Lagrangian heuristic) [12]에 속한다. 고른 근거는 다음과 같다.
 
 | 근거 | 내용 |
 |---|---|
@@ -481,6 +478,13 @@ B절에서 본 이 문제의 성질은 세 가지다. 위성 하나의 경로는
 | ALNS (destroy·repair 7종, 담금질 수락) | E4, E15~E17 | 300초에 갭 약 1.3%. 반복 한 번이 무거워 300초에 340~740번 | 비교 기준 |
 | 라그랑주 + Gurobi 부분 문제 (궤도별 MIP) | E11 | 부분 문제가 느려 60초에 1~3번밖에 못 돈다 | 버림. 부분 문제를 DP로 바꾼 것이 LR-DP |
 | **LR-DP** | E15~E18 | 60초 갭 0.45%, 300초 0.14% (24시간 평균, E17) | 제안 해법 |
+
+**선행 연구와의 관계.** 정수계획의 어려운 제약에 가격을 붙여 쉬운 부분 문제로 나누고, 부분 문제의 해를 고쳐 가능해를 만들며, 가격 문제의 값으로 상한을 얻는 라그랑주 휴리스틱은 오래 쓰여 온 방법이다 [12].
+위성 스케줄링에도 쓰였다. Lin 외 [13]는 위성 한 대의 하루 촬영 계획을 정수계획으로 쓰고 라그랑주 완화로 풀어, 해의 질과 계산 시간 모두 타부 탐색보다 낫다고 보고했다.
+Marinelli 외 [14]는 위성과 지상국의 통신 일정 (GALILEO 위성군)에 라그랑주 휴리스틱을 썼다.
+민첩형 위성 한 대의 경로는 시간창 오리엔티어링 문제로 보고 동적계획법을 바탕으로 휴리스틱 [15]이나 정확해법 [16]으로 풀 수 있고, 여러 위성을 함께 다룬 연구로는 열 생성으로 상한과 휴리스틱 해를 함께 얻는 방법이 있다 [17].
+이 프로젝트에서 한 일은 이 틀을 위성 16대, 촬영 기회 52만 개 규모의 공개 벤치마크 문제에 맞춘 것이다. 묶음 제약 두 개만 떼어 위성별 DP로 나누었고,
+가능해를 만드는 방법을 실험으로 비교해 DP 해의 평균을 반올림하는 방법을 골랐으며 (C.3), 같은 시간 예산에서 Gurobi, ALNS와 비교했다 (D절).
 
 ### C.2 전체 구조
 
@@ -574,6 +578,11 @@ LR-DP의 파라미터는 여섯 개다. 기본값은 E16 (24시간 0시·24시, 
 - 검증: 경로 DP는 작은 경우의 전수 탐색과 값이 같고, LR-DP의 상한은 Gurobi가 증명한 최적값 이상임을 테스트로 확인한다 (`tests/`, 114개)
 
 ## D. 결과 분석
+
+**실험 환경.** 비교 수치는 모두 Google Colab CPU 고용량 세션 (8코어, 메모리 50GB)에서 쟀다. 코드는 Python과 numba로 썼고, 정확해법은 Gurobi 14.0 (학술 라이선스)이다.
+시간 예산은 60초 (긴급 재계획)와 300초이고, 시간은 네트워크와 모형 구성을 포함한 벽시계 시간이다. Gurobi는 8스레드, LR-DP와 ALNS는 따로 적지 않으면 1스레드다.
+ALNS는 난수를 쓰므로 시드 5개로 돌려 평균을 보고한다. LR-DP는 난수를 쓰지 않아 한 번 돌린다 (같은 시간에 하는 반복 수는 기계 속도에 따라 달라진다).
+모든 해는 평가기 (`aeos.evaluate`)로 제약을 다시 검사한 뒤 보고한다. 갭은 따로 적지 않으면 E17의 기준 상한 (인스턴스마다 Gurobi와 LR-DP가 낸 Δt = 10초 격자 상한 중 작은 것) 대비다.
 
 ### D.1 탐색 과정
 
@@ -749,13 +758,33 @@ LR-DP의 해는 1초 단위 시각을 쓰므로, Gurobi의 10초 격자 노드 �
 - **구름, 지상국 전송, 촬영 품질은 모형 밖이다** (A.8)
 - **기계 차이.** 비교 수치는 Colab CPU 8코어 세션에서 쟀다. 탐색 과정 그림 (그림 16, 17)은 맥북에서 기록한 것이라 반복 수가 Colab보다 많다
 
+## 결론
+
+**한 일.** 위성 16대가 하루 동안 요청 2,783건 가운데 무엇을 언제 찍을지 정하는 문제를, 촬영 기회 52만 개의 네트워크 위에서 위성마다 경로를 고르는 문제로 정의했다 (A절).
+이 크기에서 Gurobi는 60초 예산 안에 6개 인스턴스 중 5개에서 해를 내지 못했다 (B절). 묶음 제약 두 개에 가격을 붙여 위성별 최장 경로 DP로 나누는 라그랑주 휴리스틱 LR-DP를 설계했다 (C절).
+LR-DP는 1스레드 60초에 평균 갭 0.45%, 300초에 0.14%로, 9개 인스턴스 모두에서 같은 시간의 ALNS (1.98%, 1.27%)보다 좋았다. 최적이 증명된 작은 문제 6개에서는 최적보다 0.09~0.34% 작았다 (D절).
+
+**배운 것.**
+
+- **문제 구조를 쓰는 편이 일반적인 탐색보다 나았다.** ALNS는 반복 한 번이 무거워 300초에 340~740번 돌았고, LR-DP는 위성별 DP 한 번을 0.1~0.3초에 정확히 풀었다
+- **성능을 가른 것은 가능해를 만드는 단계였다.** 다섯 가지 방법을 시험했고, DP 해의 평균을 반올림하자 60초 평균 갭이 0.76%에서 0.14%로 줄었다 (C.3)
+- **상한을 함께 내는 것이 평가에 쓸모가 있었다.** 정확해법이 끝나지 않는 크기에서도 해가 최적에서 얼마나 먼지 말할 수 있었다
+- **미리 정한 기준을 넘지 못한 것도 있다.** 기본 파라미터는 굴절 0.9보다 약 0.1%p 나빴다 (C.4). fix-and-optimize의 첫 실행은 구간을 잘못 잡은 버그로 무효였고, 고쳐서 다시 돌렸다 (D.6)
+
+**더 할 수 있다면.**
+
+- 굴절 0.9로 본 비교를 다시 돌린다 (C.4)
+- LR-DP 60초 뒤 구간 MIP로 넘어가는 방식 (D.6)을 기본으로 삼고, 넘어가는 시점과 구간 크기를 조정한다
+- 구름 확률과 지상국 전송을 모형에 넣는다 (A.8에서 뺐다)
+- 위성 사양이 서로 다른 경우로 넓힌다. 촬영당 전력이 요청마다 다르면 DP의 상태를 장수 대신 남은 전력으로 바꿔야 한다 (D.7)
+
 ## 부록. 그림과 실험의 재현
 
 - 코드와 실험 기록: `src/aeos/` (해법), `experiments/` (실험 스크립트와 결과), `experiment.md` (실험마다 미리 정한 판정 기준과 결과)
-- 그림은 `experiments/fig_report.py`, `fig_orbit.py`, `fig_hook.py`, `fig_cd.py`, `fig_e18.py`, `fig_e19.py`로 그렸다. 표지 그림과 그림 2~5, 7, 8, 10, 11, 16, 17, 20은 실제 데이터 (24시간 0시 인스턴스)와 제안 해법의 해를,
+- 그림은 `experiments/fig_report.py`, `fig_orbit.py`, `fig_cd.py`, `fig_e18.py`, `fig_e19.py`로 그렸다. 그림 2~5, 7, 8, 10, 11, 16, 17, 20은 실제 데이터 (24시간 0시 인스턴스)와 제안 해법의 해를,
   그림 12, 13, 15, 18, 19, 21~23은 실험 기록 (`experiments/results/E12`, `E13`, `E17`, `E18`, `E19`)을 쓴다. 그림 1은 공개 자료의 수치, 그림 6은 데이터셋 구성도, 그림 9, 14는 설명용 그림이다
 - 비교 수치는 모두 Google Colab CPU 세션 (8코어, 50GB, Gurobi 14.0)에서 쟀다. 탐색 과정 그림 (그림 16, 17)만 노트북에서 기록했다
-- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 표지 그림과 그림 2, 4, 16은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다
+- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 2, 4, 16은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다
 
 ## 참고문헌
 
@@ -770,3 +799,9 @@ LR-DP의 해는 1초 단위 시각을 쓰므로, Gurobi의 10초 격자 노드 �
 9. X. Wang, G. Wu, L. Xing, W. Pedrycz, "Agile Earth Observation Satellite Scheduling Over 20 Years: Formulations, Methods, and Future Directions", *IEEE Systems Journal* 15(3):3881–3892, 2021. doi:10.1109/JSYST.2020.2997050
 10. Q. Yin et al., "EOS-Bench: A Comprehensive Benchmark for Earth Observation Satellite Scheduling", arXiv:2604.25782, 2026. 데이터: https://github.com/Ethan19YQ/EOS-Bench
 11. L. Wang, Y. Xiang, H. Huang, D. Li, C. Gao, S. Liu, "Towards Realistic Earth-Observation Constellation Scheduling: Benchmark and Methodology" (AEOS-Bench), NeurIPS 2025, arXiv:2510.26297.
+12. M. L. Fisher, "The Lagrangian Relaxation Method for Solving Integer Programming Problems", *Management Science* 27(1):1–18, 1981.
+13. W.-C. Lin, D.-Y. Liao, C.-Y. Liu, Y.-Y. Lee, "Daily Imaging Scheduling of an Earth Observation Satellite", *IEEE Transactions on Systems, Man, and Cybernetics, Part A* 35(2):213–223, 2005. doi:10.1109/TSMCA.2005.843380
+14. F. Marinelli, S. Nocella, F. Rossi, S. Smriglio, "A Lagrangian Heuristic for Satellite Range Scheduling with Resource Constraints", *Computers & Operations Research*, 2011. doi:10.1016/j.cor.2011.01.016
+15. G. Peng, R. Dewil, C. Verbeeck, A. Gunawan, L. Xing, P. Vansteenwegen, "Agile Earth Observation Satellite Scheduling: An Orienteering Problem with Time-Dependent Profits and Travel Times", *Computers & Operations Research* 111:84–98, 2019. doi:10.1016/j.cor.2019.05.030
+16. G. Peng, G. Song, L. Xing, A. Gunawan, P. Vansteenwegen, "An Exact Algorithm for Agile Earth Observation Satellite Scheduling with Time-Dependent Profits", *Computers & Operations Research* 120, 2020.
+17. X. Wang, C. Han, R. Leus, "Scheduling Multiple Agile Earth Observation Satellites with Multiple Observations", arXiv:1812.00203, 2018 (*Advances in Space Research*, 2025).
