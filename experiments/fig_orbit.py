@@ -1,8 +1,8 @@
 """보고서 A절의 설명 그림: 궤도를 도는 위성 (애니메이션), 데이터셋 구성, 파일 구조.
 
 사용 (저장소 루트에서):
-    python experiments/fig_orbit.py figures              # figures/fig5_dataset.png, fig6_data.png
-    python experiments/fig_orbit.py figures --only orbit # figures/fig3_orbit.gif·png
+    python experiments/fig_orbit.py figures              # figures/fig6_dataset.png, fig7_data.png
+    python experiments/fig_orbit.py figures --only orbit # figures/fig4_orbit.gif·png
 
 위성 위치는 EOS-Bench와 같은 이체 (케플러) 궤도로, 파일에 적힌 궤도 요소 그대로 계산한다 (experiments/orbit.py,
 scripts/regen_windows.py). 분포 요청 파일의 시간창은 이 계산으로 정확히 재현된다. 이 위치는 그림에만 쓴다.
@@ -27,7 +27,7 @@ from fig_report import (C_ALNS, C_GRID, C_INK, C_LRDP, C_MUTED, CACHE, OUT, coor
                         load_solution, sat_label, setup_mpl)
 
 START = datetime(2025, 11, 18, 12, 0, 0, tzinfo=timezone.utc)  # 24시간 0시 인스턴스의 시작
-RAW = ROOT / "data" / "processed" / "output_re_s20" / "Sats20_M100_T7d_cities_01.json"
+RAW = ROOT / "data" / "processed" / "output_re_s20_fixed" / "Sats20_M100_T7d_cities_01.json"  # 시간창 재계산본 (E17)
 KST = timezone(timedelta(hours=9))
 
 
@@ -162,7 +162,7 @@ def fig_orbit_anim(plt, sat_id="GAOFEN_10R_44622", target=("서울", 37.57, 126.
             msg = f"지나쳤다. 다음 기회는 다른 위성이나 다른 날이다\n(이 위성은 이 계산 기간 안에 서울을 다시 보지 못한다)"
             col = C_INK
         fig.text(0.44, 0.095, msg, fontsize=10, color=col, va="center", linespacing=1.4)
-        fig.text(0.44, 0.025, "위성 위치는 EOS-Bench 파일의 궤도 요소로 계산 (A.3 데이터 메모), 시간창은 같은 계산으로 구한 값",
+        fig.text(0.44, 0.025, "위성 위치는 EOS-Bench 파일의 궤도 요소로 계산 (A.4 데이터 메모), 시간창은 같은 계산으로 구한 값",
                  fontsize=7.5, color=C_MUTED, va="center")
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=100)
@@ -170,12 +170,12 @@ def fig_orbit_anim(plt, sat_id="GAOFEN_10R_44622", target=("서울", 37.57, 126.
         buf.seek(0)
         frames.append(Image.open(buf).convert("RGB"))
         if t == min(times, key=lambda x: abs(x - (w0 + w1) // 2)) and len(frames) - 1 < len(times):
-            frames[-1].save(OUT / "fig3_orbit.png")
+            frames[-1].save(OUT / "fig4_orbit.png")
     durs = []
     for t in times + [times[-1]] * 12:
         durs.append(120 if w0 - 150 <= t <= w1 + 150 else 110)
     pal = [f.quantize(colors=80, method=Image.Quantize.MEDIANCUT) for f in frames]
-    pal[0].save(OUT / "fig3_orbit.gif", save_all=True, append_images=pal[1:], duration=durs, loop=0, optimize=True)
+    pal[0].save(OUT / "fig4_orbit.gif", save_all=True, append_images=pal[1:], duration=durs, loop=0, optimize=True)
     print("orbit anim frames", len(frames), "window", w0, w1, "period", round(P), "next windows", len(windows_for(tr, mats, tgt, up, seconds)))
 
 # ---------------------------------------------------------------- 데이터셋 구성
@@ -184,11 +184,16 @@ def fig_compose(plt):
     """EOS-Bench 안에서 쓰는 묶음, 12개 파일을 합치는 과정, 7일을 인스턴스 9개로 자르는 과정."""
     from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
-    rows = [json.loads(l) for l in open(ROOT / "experiments" / "results" / "E16" / "results.jsonl")]
+    rows = [json.loads(l) for l in open(ROOT / "experiments" / "results" / "E17" / "results.jsonl")]
     size = {}
     for r in rows:
-        if r["method"] == "GRB":
-            size[(r["horizon_h"], r["start_h"])] = (r["n_tasks"], r["n_windows"], r["n_vars"])
+        if r["method"] == "greedy":
+            k = (r["horizon_h"], r["start_h"])
+            size[k] = (r["n_tasks"], r["n_windows"], size.get(k, (0, 0, None))[2])
+    for r in rows:
+        if r["method"] == "GRB" and r.get("n_vars"):
+            k = (r["horizon_h"], r["start_h"])
+            size[k] = (size[k][0], size[k][1], r["n_vars"])
 
     fig = plt.figure(figsize=(12.5, 7.6))
     ax = fig.add_axes([0, 0, 1, 1])
@@ -247,7 +252,7 @@ def fig_compose(plt):
     t24 = [v for (h, s0), v in size.items() if h == 24]
     t48 = [v for (h, s0), v in size.items() if h == 48]
     rng = lambda xs, i: f"{min(x[i] for x in xs):,}~{max(x[i] for x in xs):,}"  # noqa: E731
-    box(81, 22, 18, 19, "인스턴스 하나의 크기", f"24시간: 요청 {rng(t24, 0)}\n시간창 {rng(t24, 1)}\n노드 약 52만\n\n"
+    box(81, 22, 18, 19, "인스턴스 하나의 크기", f"24시간: 요청 {rng(t24, 0)}\n시간창 {rng(t24, 1)}\n노드 {rng(t24, 2)}\n\n"
         f"48시간: 요청 {rng(t48, 0)}\n시간창 약 7.5만, 노드 약 104만", GREEN, fill=0.08)
     ax.text(1, 19.5, "자를 때: 계획 기간 안에 완전히 들어가는 시간창만 남기고, 그 기간에 시간창이 하나도 없는 요청은 뺀다. "
             "그래서 요청 수가 인스턴스마다 조금 다르다.", fontsize=8.5, color=C_MUTED, va="center")
@@ -256,13 +261,13 @@ def fig_compose(plt):
     ax.text(1, 14, "③ 인스턴스 하나 (예: 24시간 0시)를 이 프로젝트가 쓰는 형태로", fontsize=12, color=C_INK, va="center")
     steps = [("요청 2,773건", "우선순위 1~10, 촬영 5~15초"), ("시간창 38,005개", "위성 × 요청마다, 1초 간격 자세 각도"),
              ("노드 523,034개", "시간창 안 10초 간격 시작 후보"), ("궤도 249개", "궤도마다 최대 10장 = 2,490장"),
-             ("위성 16대의 경로", "네트워크 위의 해 (A.5)")]
+             ("위성 16대의 경로", "네트워크 위의 해 (A.6)")]
     for k, (a, b) in enumerate(steps):
         x = 1 + k * 20
         box(x, 1.5, 17.5, 9, a, b, GREEN if k == 4 else GREY, fill=0.1)
         if k < 4:
             arrow((x + 17.7, 6), (x + 19.8, 6))
-    fig.savefig(OUT / "fig5_dataset.png", dpi=170)
+    fig.savefig(OUT / "fig6_dataset.png", dpi=170)
     plt.close(fig)
     print("compose", size)
 
@@ -272,7 +277,7 @@ def fig_data(plt):
     from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
     r = raw()
-    srm = next(s for s in r["satellites"] if s["id"].startswith("SRMSAT"))
+    srm = next(s for s in r["satellites"] if s["id"].startswith("GAOFEN_10R"))  # 제안 해법이 서울을 찍은 위성
     op = srm["orbital_params"]
     ow = next(o for o in r["observation_windows"] if o["mission_id"] == "Seoul" and o["satellite_id"] == srm["id"])
     tw = ow["time_windows"][0]
@@ -332,7 +337,7 @@ def fig_data(plt):
         ("", "(10초 간격 촬영 시작 후보,"),
         ("", f" {(t1 - t0).total_seconds():.0f}초 창에 6초 촬영)"),
         ("", "노드 이익 = 우선순위 5"),
-        ("", f"궤도 = SRMSAT의 {tw['orbit_number']}번"),
+        ("", f"궤도 = GAOFEN-10R의 {tw['orbit_number']}번"),
         ("", "궤도당 한도 = 500 ÷ 50"),
         ("", "  = 10장"),
         ("", "간선 = 자세 각도로"),
@@ -350,7 +355,7 @@ def fig_data(plt):
     ax.text(1, 58.8, "EOS-Bench 파일 하나의 구조와 서울 요청의 실제 값 (cities_01 파일)", fontsize=12, color=C_INK, va="center")
     ax.text(1, 1.0, "궤도 요소는 EOS-Bench가 시간창을 계산할 때 이미 쓰였다. 이 프로젝트는 시간창과 자세 각도를 그대로 읽어 네트워크를 만든다.",
             fontsize=8, color=C_MUTED, va="center")
-    fig.savefig(OUT / "fig6_data.png", dpi=170)
+    fig.savefig(OUT / "fig7_data.png", dpi=170)
     plt.close(fig)
     print("data box nodes", n_nodes, "angles", n_ang)
 

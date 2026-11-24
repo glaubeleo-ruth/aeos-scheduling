@@ -64,3 +64,99 @@ ul, ol { padding-left: 22px; }
   table { font-size: 9.5pt; }
   p.caption { font-size: 9pt; }
 }
+
+/* ---------------------------------------------------------------- 웹 판 기능 (web.js). 인쇄에는 보이지 않는다 */
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+figure.fig { margin: 0; }
+figure.fig:target { animation: flash 1.6s ease-out 1; }
+@keyframes flash { 0% { background: #fff4ec; } 100% { background: transparent; } }
+a.figref, a.cite { text-decoration: none; border-bottom: 1px dotted var(--accent); }
+a.cite { font-size: 0.92em; }
+.ref-back { margin-left: 8px; font-size: 12px; color: var(--muted); text-decoration: none; }
+ol li[id^="ref-"]:target { background: #fff4ec; }
+
+.progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--accent); z-index: 50; }
+.to-top { position: fixed; right: 22px; bottom: 22px; padding: 8px 14px; border-radius: 20px; border: 1px solid var(--rule);
+  background: #fff; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; opacity: 0; pointer-events: none;
+  transition: opacity .2s; box-shadow: 0 2px 8px rgba(0,0,0,.08); z-index: 40; }
+.to-top.show { opacity: 1; pointer-events: auto; }
+
+.hero { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 18px 0 26px; }
+.hero-btn { text-align: left; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 10px; background: #fafaf8;
+  font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
+.hero-btn:hover { border-color: var(--accent); background: #f2f7fd; }
+.hero-btn b { display: block; font-size: 14px; color: var(--ink); }
+.hero-btn span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+@media (max-width: 720px) { .hero { grid-template-columns: repeat(2, 1fr); } }
+
+.toc { position: fixed; top: 0; left: 0; width: 250px; height: 100vh; overflow-y: auto; padding: 22px 14px 40px 18px;
+  border-right: 1px solid var(--rule); background: #fbfbf9; font-size: 13px; line-height: 1.45; z-index: 30;
+  transform: translateX(-100%); transition: transform .2s; box-sizing: border-box; }
+.toc-title { font-weight: 700; margin-bottom: 10px; color: var(--ink); }
+.toc a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.toc a.toc-h2 { color: var(--ink); font-weight: 700; margin-top: 10px; }
+.toc a.toc-h3 { padding-left: 16px; }
+.toc a:hover { background: #f0efeb; }
+.toc a.active { background: #e6f0fb; color: var(--accent); }
+.toc-btn { position: fixed; top: 14px; left: 14px; padding: 6px 12px; border-radius: 16px; border: 1px solid var(--rule);
+  background: #fff; font: inherit; font-size: 13px; cursor: pointer; z-index: 35; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+body.toc-open .toc { transform: none; box-shadow: 4px 0 18px rgba(0,0,0,.08); }
+@media (min-width: 1240px) {
+  .toc { transform: none; }
+  .toc-btn { display: none; }
+  body { margin-left: max(290px, calc(50vw - 410px + 125px)); }
+}
+
+.anim-bar { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 2px 0 8px; }
+.anim-bar button { padding: 5px 12px; border-radius: 14px; border: 1px solid var(--rule); background: #fff; font: inherit;
+  font-size: 12.5px; cursor: pointer; }
+.anim-bar button:hover { border-color: var(--accent); color: var(--accent); }
+.anim-bar .hint { font-size: 12px; color: var(--muted); margin-left: 6px; }
+
+.tip { position: fixed; display: none; max-width: 340px; padding: 8px 10px; background: #fff; border: 1px solid var(--rule);
+  border-radius: 8px; box-shadow: 0 6px 22px rgba(0,0,0,.14); font-size: 12.5px; line-height: 1.5; z-index: 60; pointer-events: none; }
+.tip img { display: block; max-width: 100%; max-height: 180px; margin: 0 auto 6px; }
+
+.lightbox { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(20,20,20,.82); z-index: 70; }
+.lightbox.open { display: flex; }
+.lb-body { max-width: 92vw; max-height: 92vh; display: flex; flex-direction: column; align-items: center; }
+.lb-body img { max-width: 92vw; max-height: 78vh; margin: 0; background: #fff; border-radius: 6px; cursor: default; }
+.lb-cap { max-width: 900px; margin-top: 10px; color: #f2f2f0; font-size: 13px; line-height: 1.6; }
+.lightbox button { position: absolute; background: none; border: none; color: #fff; font-size: 40px; cursor: pointer; padding: 10px 18px; }
+.lb-close { top: 8px; right: 12px; font-size: 28px !important; }
+.lb-prev { left: 6px; top: 50%; transform: translateY(-50%); }
+.lb-next { right: 6px; top: 50%; transform: translateY(-50%); }
+
+.gallery { position: fixed; inset: 0; display: none; background: rgba(20,20,20,.55); z-index: 65; }
+.gallery.open { display: flex; align-items: center; justify-content: center; }
+.gal-inner { width: min(1100px, 94vw); max-height: 88vh; overflow-y: auto; background: #fff; border-radius: 12px; padding: 16px 18px 20px; }
+.gal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 15px; }
+.gal-close { border: none; background: none; font-size: 22px; cursor: pointer; }
+.gal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.gal-card { display: block; border: 1px solid var(--rule); border-radius: 8px; padding: 8px; text-decoration: none; color: var(--ink); font-size: 12.5px; line-height: 1.45; }
+.gal-card:hover { border-color: var(--accent); }
+.gal-card img { width: 100%; height: 130px; object-fit: contain; margin: 0 0 6px; background: #fafaf8; }
+
+table.sortable thead th { cursor: pointer; user-select: none; }
+table.sortable thead th:hover { color: var(--accent); }
+table.sortable th.asc::after { content: " ▲"; font-size: 10px; }
+table.sortable th.desc::after { content: " ▼"; font-size: 10px; }
+
+@media print {
+  .web-only, .toc, .toc-btn, .progress, .to-top, .hero, .anim-bar, .tip, .lightbox, .gallery, .ref-back { display: none !important; }
+  body { margin-left: 0 !important; }
+  a.figref, a.cite { border-bottom: none; color: inherit; }
+}
+
+/* 좁은 화면 (휴대폰): 가로로 넘치지 않게, 목차 단추가 제목을 가리지 않게 */
+@media screen and (max-width: 720px) {
+  body { max-width: none; width: auto; margin: 0; padding: 56px 16px 60px; box-sizing: border-box; font-size: 14.5px; }
+  h1 { font-size: 22px; }
+  table { display: block; overflow-x: auto; }
+  img.screen-only, img { max-width: 100%; }
+  .gal-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}
+@media screen and (max-width: 720px) {
+  math[display="block"], .math.display { display: block; overflow-x: auto; max-width: 100%; }
+  html, body { overflow-x: hidden; }
+}

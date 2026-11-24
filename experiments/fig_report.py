@@ -2,15 +2,16 @@
 
 사용 (저장소 루트에서):
     python experiments/fig_report.py solve      # LR-DP 60초로 해를 구해 캐시에 저장 (메모리 약 4GB)
-    python experiments/fig_report.py figures    # 캐시와 E12·E13·E16 결과로 그림을 그린다
-결과: figures/fig2_map.png, fig4, fig7~fig13 (그림 2, 3, 5, 6은 fig_orbit.py) (보고서 그림 번호와 같음)
+    python experiments/fig_report.py figures    # 캐시와 E12·E13·E17 결과로 그림을 그린다
+결과: figures/fig1_context.png ~ fig13_gurobi.png (보고서 그림 번호와 같음. 그림 4, 6, 7은 fig_orbit.py)
 
-A절 그림은 같은 인스턴스, 같은 해를 쓴다. fig11 (네트워크)와 fig2 오른쪽 (지도)은 같은 위성의 같은 궤도 구간이다.
-B절 그림은 experiments/results/E12, E13, E16의 기록을 그대로 읽는다 (새로 재지 않음).
+A절 그림은 같은 인스턴스, 같은 해를 쓴다. 그림 2 (왜 최적화)와 그림 10 (네트워크)은 같은 위성의 같은 궤도 구간이다.
+B절 그림은 experiments/results/E12, E13, E17의 기록을 그대로 읽는다 (새로 재지 않음).
 """
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -22,6 +23,8 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "experiments"))
 
 CACHE = ROOT / "experiments" / "results" / "fig_report"
+# 보고서는 도시 요청 시간창을 바로잡은 데이터 (E17, scripts/regen_windows.py)를 쓴다
+os.environ.setdefault("AEOS_CITIES", "fixed")
 OUT = ROOT / "figures"
 JOB = dict(horizon_h=24, start_h=0, sats="S16", M=3000, power_factor=1, dt=10.0)
 
@@ -45,7 +48,7 @@ def cmd_solve(args):
     r = solve(inst, time_limit=args.time_limit, threads=args.threads)
     assert r.evaluation.feasible
     CACHE.mkdir(parents=True, exist_ok=True)
-    out = CACHE / "lrdp_24h_s0.json"
+    out = CACHE / "lrdp_24h_s0_fixed.json"
     out.write_text(json.dumps(dict(
         profit=r.best_profit, upper_bound=r.upper_bound, time_limit=args.time_limit, threads=args.threads,
         observations=[[o.start, o.task_id, o.window] for o in r.solution.observations])))
@@ -71,7 +74,7 @@ def setup_mpl():
 
 def load_solution(inst):
     from aeos.instance import Observation, Solution
-    d = json.loads((CACHE / "lrdp_24h_s0.json").read_text())
+    d = json.loads((CACHE / "lrdp_24h_s0_fixed.json").read_text())
     obs = [Observation(float(s), tid, int(w)) for s, tid, w in d["observations"]]
     return d, Solution(obs)
 
@@ -113,12 +116,53 @@ def best_segment(lst, gap=600.0):
 
 
 def pick_pass(inst, sol):
-    """a1·a3에 쓸 구간: 촬영이 가장 많은 위성의 가장 긴 궤도 구간."""
+    """그림 2·10에 쓸 구간: 한 바퀴에 10장을 다 찍은 구간 중 가장 짧은 시간에 찍은 구간 (한 화면에 읽히도록)."""
     shots = shots_by_sat(inst, sol)
-    sat = max(shots, key=lambda s: len(best_segment(shots[s])))
-    return sat, best_segment(shots[sat]), shots
+    cands = []
+    for s, lst in shots.items():
+        segs = []
+        for item in lst:
+            if segs and item[3] == segs[-1][-1][3] and item[0] - segs[-1][-1][0] <= 600:
+                segs[-1].append(item)
+            else:
+                segs.append([item])
+        cands += [(g[-1][0] - g[0][0], s, g) for g in segs if len(g) == 10]
+    _, sat, seg = min(cands, key=lambda c: (c[0], c[1]))
+    return sat, seg, shots
 
 
+
+
+# ---------------------------------------------------------------- A.1 왜 지금 이 문제인가 (수치 카드)
+
+def fig_context(plt):
+    """출처가 있는 수치 여섯 개를 카드로. 숫자는 report/report_AB.md의 참고문헌과 같다."""
+    from matplotlib.patches import FancyBboxPatch
+    cards = [
+        ("6,500기+", "2035년까지 발사될 지구관측위성", "한 해 전 보고서는 2034년까지\n5,770기로 내다봤다", "Novaspace, 2025·2026 [1, 2]", C_LRDP),
+        ("10기", "2026~2027년 누리호로 쏘는\n한국 초소형 군집위성", "한반도와 주변 해역을\n자주, 정밀하게 보려는 목적", "우주항공청 계획 보도, 2025 [3]", C_LRDP),
+        ("85회", "2024년 국제 재난 차터 발동", "52개국. 2007년 이후\n연평균 46회의 두 배에 가깝다", "International Charter, 2025 [4]", C_ALNS),
+        ("약 4시간", "튀르키예 지진에서 차터 발동까지", "2023-02-06 04:17 지진,\n같은 날 08:25 발동 (현지 시각)", "International Charter, 활성화 797 [5]", C_ALNS),
+        ("70~80%", "상용 운영사가 밝힌\n촬영 주문 성공률", "위성을 늘린 뒤에도\n주문의 일부는 찍지 못한다", "Vantor, 2025 [7]", "#3f7a52"),
+        ("NP-hard", "위성 촬영 일정 문제의 계산 난도", "최근 벤치마크는 위성 1,000대,\n요청 10,000건까지 다룬다", "EOS-Bench, 2026 [10]", "#3f7a52"),
+    ]
+    fig = plt.figure(figsize=(12, 6.0))
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, 120)
+    ax.set_ylim(0, 60)
+    ax.axis("off")
+    for k, (big, label, sub, src, col) in enumerate(cards):
+        r, c = divmod(k, 3)
+        x, y = 1.5 + c * 39.5, 31 - r * 30
+        ax.add_patch(FancyBboxPatch((x, y), 37, 27, boxstyle="round,pad=0,rounding_size=1.2", fc=col, ec="none", alpha=0.07))
+        ax.add_patch(FancyBboxPatch((x, y), 37, 27, boxstyle="round,pad=0,rounding_size=1.2", fc="none", ec=col, lw=1.4))
+        ax.text(x + 2, y + 21.5, big, fontsize=26, color=col, va="center", weight="bold")
+        ax.text(x + 2, y + 14.2, label, fontsize=11, color=C_INK, va="center", linespacing=1.35)
+        ax.text(x + 2, y + 7.0, sub, fontsize=9, color=C_MUTED, va="center", linespacing=1.35)
+        ax.text(x + 2, y + 1.8, src, fontsize=7.5, color=C_MUTED, va="center")
+    fig.savefig(OUT / "fig1_context.png", dpi=170)
+    plt.close(fig)
+    print("context done")
 
 # ---------------------------------------------------------------- 왜 최적화가 필요한가 (애니메이션)
 
@@ -283,9 +327,9 @@ def fig_why(plt, inst, sol, sat, seg):
         plt.close(fig)
         buf.seek(0)
         frames.append(Image.open(buf).convert("RGB"))
-    frames[-1].save(OUT / "fig1_why.png")
+    frames[-1].save(OUT / "fig2_why.png")
     pal = [f.quantize(colors=64, method=Image.Quantize.MEDIANCUT) for f in frames]
-    pal[0].save(OUT / "fig1_why.gif", save_all=True, append_images=pal[1:], duration=[150] * (len(pal) - 1) + [2500],
+    pal[0].save(OUT / "fig2_why.gif", save_all=True, append_images=pal[1:], duration=[150] * (len(pal) - 1) + [2500],
                 loop=0, optimize=True)
     print("why frames", len(frames))
 
@@ -489,9 +533,9 @@ def fig_why_map(plt, inst, sol, sat, seg):
         plt.close(fig)
         buf.seek(0)
         frames.append(Image.open(buf).convert("RGB"))
-    frames[-1].save(OUT / "fig1_why.png")
+    frames[-1].save(OUT / "fig2_why.png")
     pal = [f.quantize(colors=96, method=Image.Quantize.MEDIANCUT) for f in frames]
-    pal[0].save(OUT / "fig1_why.gif", save_all=True, append_images=pal[1:], duration=[160] * (len(pal) - 1) + [2500],
+    pal[0].save(OUT / "fig2_why.gif", save_all=True, append_images=pal[1:], duration=[160] * (len(pal) - 1) + [2500],
                 loop=0, optimize=True)
     print("why map frames", len(frames), "span", t_lo, t_hi, {k: (len(v), sum(x[3] for x in v)) for k, v in info.items()})
 
@@ -504,6 +548,7 @@ def fig_network(plt, inst, sol, sat, seg):
 
     net = build_network(inst, JOB["dt"])
     off = sat * SATELLITE_OFFSET
+    seg = seg[:4]  # 한 화면에 읽히도록 구간의 앞 네 장만 (그림 2와 같은 구간의 앞부분)
     t_lo, t_hi = seg[0][0] - 40, seg[-1][0] + 40
     on_sat = (net.orbit // ORBIT_OFFSET == sat) & (net.start >= t_lo) & (net.start <= t_hi)
     idx = np.flatnonzero(on_sat)
@@ -570,10 +615,10 @@ def fig_network(plt, inst, sol, sat, seg):
     ax.set_title(f"촬영 기회 네트워크: 위성 {sat_label(sat_name)}, 궤도 {orbit}의 {m(t_hi) - m(t_lo):.0f}초 구간 "
                  f"(요청 {len(tasks_here)}건, 노드 {len(idx)}개)", loc="left", fontsize=12)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=2, fontsize=9)
-    fig.text(0.01, 0.005, "자료: EOS-Bench output_s20·output_re_s20, 24시간 0시 인스턴스. 행 = 요청, 회색 막대 = 시간창, "
+    fig.text(0.01, 0.005, "자료: EOS-Bench output_s20·output_re_s20 (도시 시간창 재계산), 24시간 0시 인스턴스. 행 = 요청, 회색 막대 = 시간창, "
              "점 = Δt=10초 촬영 시작 후보. 원 크기 = 우선순위.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.02, 1, 1))
-    fig.savefig(OUT / "fig9_network.png", dpi=170)
+    fig.savefig(OUT / "fig10_network.png", dpi=170)
     plt.close(fig)
     print("a1", sat_name, "orbit", orbit, "rows", len(tasks_here), "nodes", len(idx), "ok", n_ok, "bad", n_bad)
 
@@ -651,7 +696,7 @@ def fig_timeline(plt, inst, sol, shots):
     print("a2 sats per task", dict(zip(v2.tolist(), f2.tolist())))
     fig.text(0.01, 0.01, "자료: EOS-Bench, 24시간 0시 인스턴스 (요청 2,773건). 해: LR-DP 60초 (맥북 8스레드).", fontsize=8,
              color=C_MUTED)
-    fig.savefig(OUT / "fig10_timeline.png", dpi=170)
+    fig.savefig(OUT / "fig11_timeline.png", dpi=170)
     plt.close(fig)
     print("a2 example", ex.id, len(ex.windows), "full orbits", int((counts == 10).sum()), len(orbits))
 
@@ -680,9 +725,9 @@ def fig_map(plt, inst, sol, sat, seg, shots):
                transform=ccrs.PlateCarree(), label=f"찍은 요청 ({len(got):,}, 크기 = 우선순위)")
     ax.legend(loc="lower left", fontsize=9, framealpha=0.9, frameon=True)
     ax.set_title(f"요청 {inst.n_tasks:,}건의 위치와 하루 동안 찍은 요청 (위성 16대)", loc="left", fontsize=12)
-    fig.text(0.01, 0.03, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건), 24시간 0시. "
+    fig.text(0.01, 0.03, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건, 시간창 재계산), 24시간 0시. "
              "해: LR-DP 60초 (맥북 8스레드).", fontsize=8, color=C_MUTED)
-    fig.savefig(OUT / "fig2_map.png", dpi=170)
+    fig.savefig(OUT / "fig3_map.png", dpi=170)
     plt.close(fig)
     print("a3", len(got), len(miss))
 
@@ -779,7 +824,7 @@ def fig_attitude(plt, inst, sol):
     fig.text(0.01, 0.01, f"자료: EOS-Bench 시간창의 1초 간격 자세 각도 (요청 '서울', 24시간 0시 인스턴스), 전환 시간 식은 EOS-Bench의 "
              f"Standard-Agility 모델.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    fig.savefig(OUT / "fig4_attitude.png", dpi=170)
+    fig.savefig(OUT / "fig5_attitude.png", dpi=170)
     plt.close(fig)
 
 
@@ -865,7 +910,7 @@ def fig_concept(plt):
     fig.text(0.01, 0.01, "회색 막대 = 시간창, 회색 점 = 촬영 시작 후보 (노드), 굵은 선 = 위성마다 고른 경로 (해). "
              "간선은 같은 위성 안에서, 시간이 앞으로 가는 방향으로만 있다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig8_concept.png", dpi=170)
+    fig.savefig(OUT / "fig9_concept.png", dpi=170)
     plt.close(fig)
     print("concept done")
 
@@ -902,7 +947,7 @@ def fig_requests(plt, inst):
     fig.text(0.01, 0.01, f"자료: EOS-Bench, 24시간 0시 인스턴스 (시간창이 있는 요청 {inst.n_tasks:,}건: 분포 {int((~city).sum()):,}, "
              f"도시 {int(city.sum()):,}).", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
-    fig.savefig(OUT / "fig7_requests.png", dpi=170)
+    fig.savefig(OUT / "fig8_requests.png", dpi=170)
     plt.close(fig)
     print("requests: prio mean", pr.mean(), "dur", du.min(), du.max(), du.mean(), "nw", nw.mean(), np.median(nw),
           "city", int(city.sum()), "dist", int((~city).sum()))
@@ -989,16 +1034,20 @@ def fig_scale(plt):
              "오른쪽 가로축은 노드 수 순서. 48h S16은 Gurobi 상한이 없어 자명한 상한 (우선순위 합 15,675) 대비 갭이다.",
              fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(OUT / "fig11_scale.png", dpi=170)
+    fig.savefig(OUT / "fig12_scale.png", dpi=170)
     plt.close(fig)
     print("b1 done")
 
 
+def e17_ub():
+    """E17 기준 상한: 인스턴스마다 Gurobi 상한과 LR-DP 상한 중 작은 것 (summary.json)."""
+    return {f"{d['k'][0]}h_s{d['k'][1]}": d["ub"] for d in json.loads((ROOT / "experiments/results/E17/summary.json").read_text())}
+
+
 def fig_curve(plt):
-    """E16 24h 0시: 시간에 따른 최선해 (상한 대비 갭)."""
-    rs = [r for r in rows("E16") if r["key"].startswith("24h_s0_")]
-    summ = {d["k"]: d for d in json.loads((ROOT / "experiments/results/E16/summary.json").read_text())}
-    ub = summ["24h_s0"]["ub"]
+    """E17 24h 0시: 시간에 따른 최선해 (상한 대비 갭)."""
+    rs = [r for r in rows("E17") if r["key"].startswith("24h_s0_")]
+    ub = e17_ub()["24h_s0"]
     gap = lambda v: 100 * (ub - v) / ub  # noqa: E731
     Ts = [10, 30, 60, 120, 300]
     fig, ax = plt.subplots(figsize=(10, 4.8))
@@ -1017,19 +1066,19 @@ def fig_curve(plt):
     g = next(r for r in rs if r["method"] == "greedy")
     ax.axhline(gap(g["best"]), color=C_GREEDY, lw=1.2, ls="--")
     ax.text(1250, gap(g["best"]) + 0.12, f"탐욕 {gap(g['best']):.1f}%", fontsize=8, color=C_MUTED, ha="right")
-    # Gurobi 단계
     b0 = grb["net_build_s"] + grb["greedy_s"]
     b1 = b0 + grb["model_build_s"]
     b2 = b1 + grb["presolve_s"]
+    ymax = max(7.2, gap(tr[0, 1]) + 0.8)
     for x0, x1, txt in ((b0, b1, "모형 구성"), (b1, b2, "Gurobi 전처리")):
         ax.axvspan(x0, x1, color="#8a8985", alpha=0.07 if txt == "모형 구성" else 0.12, lw=0)
-        ax.text(np.sqrt(x0 * x1), 6.3, txt, ha="center", fontsize=8, color=C_MUTED)
+        ax.text(np.sqrt(x0 * x1), ymax - 0.5, txt, ha="center", fontsize=8, color=C_MUTED)
     for T in (60, 300):
         ax.axvline(T, color=C_MUTED, lw=1, ls="--")
         ax.text(T * 1.03, 0.25, f"{T}초", fontsize=8, color=C_MUTED)
     ax.set_xscale("log")
     ax.set_xlim(8, 1400)
-    ax.set_ylim(-0.1, 6.8)
+    ax.set_ylim(-0.1, ymax)
     ax.set_xlabel("벽시계 시간 (초, 네트워크·모형 구성 포함)")
     ax.set_ylabel("상한 대비 갭 (%)")
     ax.set_title(f"24시간 0시 인스턴스: 시간에 따른 최선해 (기준 상한 {ub:,.0f})", loc="left", fontsize=11)
@@ -1037,55 +1086,60 @@ def fig_curve(plt):
     t1 = next(t for t, v, _ in grb["trace"] if (ub - v) / ub <= 0.01)
     ax.annotate(f"뿌리 노드에서 좋은 해가 나옴\n({t1:.0f}초)", (t1, 0.6), xytext=(-12, 30), textcoords="offset points",
                 ha="right", fontsize=8, color=C_INK, arrowprops=dict(arrowstyle="-", color=C_MUTED, lw=0.8))
-    fig.text(0.01, 0.01, "자료: experiments/results/E16 (Colab CPU 8코어). Gurobi는 60초까지 해가 없고, 66초부터 1200초 직전까지 "
-             "탐욕 시작해 (5.4%) 그대로다.", fontsize=8, color=C_MUTED)
+    fig.text(0.01, 0.01, f"자료: experiments/results/E17 (Colab CPU 8코어). Gurobi는 {tr[0, 0]:.0f}초에 탐욕 시작해 "
+             f"({gap(tr[0, 1]):.1f}%)를 받고, {t1:.0f}초에 갭 1% 안으로 들어간다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "_curve.png", dpi=170)
     plt.close(fig)
-    print("b2 done; grb trace", tr[:4].tolist(), tr[-3:].tolist())
+    print("b2 done; grb first", tr[0].tolist(), "t1", t1, "greedy gap", gap(g["best"]), "build", b0, b1, b2)
 
 
 def fig_gurobi_time(plt):
-    """E16 9개 인스턴스: Gurobi 시간이 어디에 쓰이나."""
-    rs = [r for r in rows("E16") if r["method"] == "GRB"]
-    order = {f"{h}h_s{s}": i for i, (h, s) in enumerate(
-        [(24, 0), (24, 24), (24, 48), (24, 72), (24, 96), (24, 120), (48, 0), (48, 48), (48, 96)])}
-    rs.sort(key=lambda r: order[f"{r['horizon_h']}h_s{r['start_h']}"])
-    summ = {d["k"]: d for d in json.loads((ROOT / "experiments/results/E16/summary.json").read_text())}
+    """E17 9개 인스턴스: Gurobi 시간이 어디에 쓰이나 (48h는 메모리 초과로 죽음)."""
+    rs = {f"{r['horizon_h']}h_s{r['start_h']}": r for r in rows("E17") if r["method"] == "GRB"}
+    keys = [f"{h}h_s{s}" for h, s in [(24, 0), (24, 24), (24, 48), (24, 72), (24, 96), (24, 120), (48, 0), (48, 48), (48, 96)]]
+    ubs = e17_ub()
     fig, ax = plt.subplots(figsize=(10, 4.9))
     ax.grid(axis="y", visible=False)
     labs = []
     out = []
-    for i, r in enumerate(rs):
-        k = f"{r['horizon_h']}h_s{r['start_h']}"
-        ub = summ[k]["ub"]
+    for i, k in enumerate(keys):
+        r = rs.get(k)
+        h, s0 = k.split("_s")
+        if r is None or r.get("status") == "crashed":
+            ax.barh(i, 1250, left=0, color="#f6e3e3", height=0.62, edgecolor="white", lw=1)
+            ax.text(20, i, "모형을 만든 뒤 첫 LP를 푸는 중 메모리 (50GB) 초과로 프로세스가 죽음 (세 번 모두)", va="center",
+                    fontsize=8, color=C_BAD)
+            labs.append(f"{h} {s0}시  (변수 약 100만)")
+            out.append((k, "crashed"))
+            continue
+        ub = ubs[k]
         pre = r["net_build_s"] + r["greedy_s"]
         build = r["model_build_s"]
         ps = r["presolve_s"]
         t1 = next((t for t, v, _ in r["trace"] if (ub - v) / ub <= 0.01), None)
-        segs = [(0, pre, "#c9c8c3"), (pre, build, "#8fd6bc"), (pre + build, ps, C_GRB)]
-        for x0, wdt, c in segs:
+        for x0, wdt, c in [(0, pre, "#c9c8c3"), (pre, build, "#8fd6bc"), (pre + build, ps, C_GRB)]:
             ax.barh(i, wdt, left=x0, color=c, height=0.62, edgecolor="white", lw=1)
         if t1:
             ax.scatter([t1], [i], marker="D", s=30, color=C_INK, zorder=5)
-        labs.append(f"{r['horizon_h']}h {r['start_h']}시  ({r['n_vars'] / 1e3:,.0f}k 변수, {r['n_constrs'] / 1e6:.1f}M 제약)")
-        out.append((k, round(pre, 1), build, ps, t1))
-    ax.set_yticks(range(len(rs)), labs, fontsize=8)
+        labs.append(f"{h} {s0}시  ({r['n_vars'] / 1e3:,.0f}k 변수, {r['n_constrs'] / 1e6:.1f}M 제약)")
+        out.append((k, round(pre, 1), round(build, 1), round(ps, 1), t1, r.get("max_rss_gb"), r.get("root_lp"), r.get("best"), r.get("bound")))
+    ax.set_yticks(range(len(keys)), labs, fontsize=8)
     ax.invert_yaxis()
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     for T in (60, 300):
         ax.axvline(T, color=C_BAD, lw=1.2, ls="--")
-        ax.text(T + 8, len(rs) - 0.45, f"{T}초", fontsize=8, color=C_BAD, va="top")
+        ax.text(T + 8, len(keys) - 0.45, f"{T}초", fontsize=8, color=C_BAD, va="top")
     hs = [Patch(color="#c9c8c3", label="네트워크 + 탐욕 시작해"), Patch(color="#8fd6bc", label="모형 구성 (파이썬 → Gurobi)"),
           Patch(color=C_GRB, label="Gurobi 전처리 (presolve)"),
           Line2D([], [], marker="D", ls="", color=C_INK, label="갭 1% 안의 해가 처음 나온 시각")]
     ax.legend(handles=hs, fontsize=8, loc="upper center", bbox_to_anchor=(0.4, -0.13), ncol=4)
     ax.set_xlim(0, 1300)
     ax.set_xlabel("벽시계 시간 (초)")
-    ax.set_title("주 문제 9개에서 Gurobi가 탐색을 시작하기 전까지 쓰는 시간 (E16, 8스레드)", loc="left", fontsize=11)
-    fig.text(0.01, 0.01, "자료: experiments/results/E16. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한.", fontsize=8,
-             color=C_MUTED)
+    ax.set_title("주 문제 9개에서 Gurobi가 탐색을 시작하기 전까지 쓰는 시간 (E17, 8스레드)", loc="left", fontsize=11)
+    fig.text(0.01, 0.01, "자료: experiments/results/E17. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한, 메모리 50GB 세션.",
+             fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "_gurobi_time.png", dpi=170)
     plt.close(fig)
@@ -1109,7 +1163,7 @@ def fig_gurobi_combo():
         font = ImageFont.load_default()
     d.text((8, 4), "(가)", fill=C_INK, font=font)
     d.text((8, a.height + 44), "(나)", fill=C_INK, font=font)
-    out.save(OUT / "fig12_gurobi.png")
+    out.save(OUT / "fig13_gurobi.png")
     (OUT / "_curve.png").unlink()
     (OUT / "_gurobi_time.png").unlink()
 
@@ -1122,6 +1176,10 @@ def cmd_figures(args):
         fig_curve(plt)
         fig_gurobi_time(plt)
         fig_gurobi_combo()
+    if args.only in (None, "context"):
+        fig_context(plt)
+        if args.only == "context":
+            return
     if args.only == "why":
         inst = load_instance()
         d, sol = load_solution(inst)
@@ -1148,7 +1206,7 @@ def main():
     s.add_argument("--time-limit", type=float, default=60.0)
     s.add_argument("--threads", type=int, default=8)
     f = sub.add_parser("figures")
-    f.add_argument("--only", choices=["a", "b", "concept", "why"])
+    f.add_argument("--only", choices=["a", "b", "concept", "why", "context"])
     args = ap.parse_args()
     {"solve": cmd_solve, "figures": cmd_figures}[args.cmd](args)
 
