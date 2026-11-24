@@ -177,15 +177,16 @@ def improve(instance: Instance, solution: Solution, *, time_limit: float = 240.0
     W = window_min * 60.0
     step = (step_min or window_min / 2) * 60.0
     horizon = instance.horizon
-    starts = np.arange(0.0, max(horizon - W, 0.0) + step, step)
+    t0_local = float(instance.meta.get("start_s", 0.0))  # 현지 시각은 데이터 시작부터 잰다 (24시 시작이면 86,400부터)
+    starts = t0_local + np.arange(0.0, max(horizon - W, 0.0) + step, step)
     rng = np.random.default_rng(seed)
     hist = dict(time=[0.0], best=[init], window=[None])
-    moves = improved = 0
+    moves = improved = empty = 0
     k = 0
     order = list(starts)
     while time.time() - t0 < time_limit:
         if k == len(order):  # 한 바퀴 돌면 구간 시작을 조금 흔들어 다시
-            order = list(np.clip(starts + rng.uniform(-step / 2, step / 2), 0.0, max(horizon - W, 0.0)))
+            order = list(np.clip(starts + rng.uniform(-step / 2, step / 2), t0_local, t0_local + max(horizon - W, 0.0)))
             k = 0
         a = order[k]
         k += 1
@@ -198,6 +199,7 @@ def improve(instance: Instance, solution: Solution, *, time_limit: float = 240.0
         res = _solve_sub(instance, sched, cand, fixed_idx, min(sub_time, left), env, tau_max)
         moves += 1
         if res is None:
+            empty += 1
             continue
         pick, val, info = res
         cur_val = sum(instance.task(x).priority for x in free_ids)
@@ -222,5 +224,6 @@ def improve(instance: Instance, solution: Solution, *, time_limit: float = 240.0
         hist["window"].append(a)
     env.dispose()
     sol = sched.solution()
+    hist["empty_moves"] = empty  # 후보가 없어 풀지 않은 구간 수 (모두 비면 구간 위치가 잘못된 것)
     return FixOptResult(solution=sol, evaluation=evaluate(instance, sol), best_profit=sched.profit, initial_profit=init,
                         moves=moves, improved_moves=improved, runtime=time.time() - t0, history=hist)

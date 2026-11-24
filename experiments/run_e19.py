@@ -122,7 +122,7 @@ def _arm(task):
         f = improve(_I, r.solution, time_limit=t_fo, window_min=window_min, sub_time=sub_time, threads=1, network=net)
         best = f.best_profit
         off = t_lr
-        out.update(fo_moves=f.moves, improved_moves=f.improved_moves, fo_feasible=f.evaluation.feasible,
+        out.update(fo_moves=f.moves, improved_moves=f.improved_moves, fo_empty=f.history.get("empty_moves"), fo_feasible=f.evaluation.feasible,
                    fo_at=best_at([off + t for t in f.history["time"]], f.history["best"],
                                  budgets=(60, 120, 300, 420, 600)))
     out.update(best=best, wall_s=round(time.time() - t0, 1), max_rss_gb=max_rss_gb())
