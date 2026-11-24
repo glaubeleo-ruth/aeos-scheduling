@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 name="${1:-report_AB}"
-title="$(head -1 "$name.md" | sed 's/^# *//')"
+title="$(grep -m1 '^report-title:' "$name.md" | sed 's/^report-title: *//; s/"//g')"
 
 # 그림 바깥의 흰 여백을 잘라 그림 사이 간격을 고르게 한다 (이미 잘린 그림은 그대로)
 python3 ../scripts/trim_figures.py ../figures
@@ -20,6 +20,7 @@ pandoc "$name.md" \
   --to html5 --standalone --embed-resources \
   --mathml \
   --lua-filter caption.lua \
+  --lua-filter cover.lua \
   --css report.css \
   --metadata pagetitle="$title" \
   --metadata lang=ko \

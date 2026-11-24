@@ -181,8 +181,8 @@ def fig_exact(plt):
     ax.legend(fontsize=8, loc="upper left")
     ax.grid(axis="x", visible=False)
     ax.set_title("정확해법으로 풀리는 작은 칸에서 최적해와의 차이", loc="left", fontsize=11)
-    fig.text(0.01, 0.01, "자료: experiments/results/E18 (Colab CPU). Gurobi 8스레드 1200초, 클리크 모형. 음수는 LR-DP가 Δt=10초 격자 최적보다 큰 해 "
-             "(1초 격자 시각을 쓰므로).", fontsize=8, color=C_MUTED)
+    fig.text(0.01, 0.01, "자료: experiments/results/E18 (Colab CPU). Gurobi 8스레드, 한도 1200초, 클리크 모형으로 6칸 모두 최적을 증명했다 (괄호는 증명 시간). "
+             "LR-DP와 ALNS는 1스레드.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(OUT / "fig19_exact.png", dpi=170)
     plt.close(fig)

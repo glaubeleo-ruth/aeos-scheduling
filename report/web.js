@@ -248,7 +248,7 @@
     if (secD) btn("D. 결과 분석", "탐색 과정, 최적해 비교, 시나리오", go(secD));
     btn(`그림 ${figures.length}개 모아 보기`, "눌러서 그림으로 바로 가기", () => gallery.classList.add("open"));
     btn("참고문헌", `${Object.keys(refs).length}건`, go(refHead));
-    let anchor = h1.nextElementSibling; // 부제목 문단 뒤
+    const anchor = h1.closest(".cover") || h1.nextElementSibling; // 표지 뒤 (표지가 없으면 부제목 문단 뒤)
     anchor.insertAdjacentElement("afterend", hero);
   }
 
