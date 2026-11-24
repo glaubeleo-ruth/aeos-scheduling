@@ -10,8 +10,13 @@ title="$(head -1 "$name.md" | sed 's/^# *//')"
 # 그림 바깥의 흰 여백을 잘라 그림 사이 간격을 고르게 한다 (이미 잘린 그림은 그대로)
 python3 ../scripts/trim_figures.py ../figures
 
+# 웹 기능 스크립트 (web.js)를 HTML 끝에 넣는다. 인쇄 (PDF)에서는 CSS로 숨긴다
+web_include="$(mktemp -t webjs).html"
+{ echo "<script>"; cat web.js; echo "</script>"; } > "$web_include"
+
 pandoc "$name.md" \
   --from markdown-implicit_figures \
+  --include-after-body "$web_include" \
   --to html5 --standalone --embed-resources \
   --mathml \
   --lua-filter caption.lua \

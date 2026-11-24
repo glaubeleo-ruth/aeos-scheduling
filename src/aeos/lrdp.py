@@ -104,12 +104,14 @@ def solve(
     threads: int | None = None,
     seed: int = 0,
     network=None,
+    callback=None,
 ) -> LRDPResult:
     """time_limit 중 (1 - polish_share)는 가격 반복, 나머지는 최선 가능해에서 시작한 ALNS. threads: numba 스레드 수.
 
     deflect: 0보다 크면 방향 d = g + deflect * d_이전 (지그재그를 줄이는 굴절 부분 경사).
     average: DP 해 평균의 가중치 α (0이면 평균을 쓰지 않는다). warmup번째 반복부터 가능해를 평균에서 만든다
     (x̄ 순서와 x̄ × 이익 순서를 번갈아).
+    callback: 반복마다 callback(it, nodes, xbar, best, L, ub)를 부른다 (탐색 과정 그림용). 기본은 부르지 않는다.
     기본값 (다듬기 없음, 가능해는 3번에 한 번, deflect 0.5)은 24h S16 60초에서 잠정으로 고른 것이다. 굴절 없이는 상한이
     최적값보다 2% 위에서 멈추고, 0.5로 0.13%까지 내려온다. ALNS 다듬기는 이 칸에서 해를 개선하지 못했다.
     평균 반올림 (average 0.1)은 24h S16 0시·24시 시작에서 60초 해를 0.6~0.9%p 올렸다 (E16). 0.1과 반복 번호 가중 평균은 비슷했다.
@@ -181,6 +183,8 @@ def solve(
             hist["theta"].append(theta)
             hist["dup_tasks"].append(int((c_task > 1).sum()))
             hist["over_orbits"].append(int((c_orb > K).sum()))
+            if callback is not None:
+                callback(it, r.nodes, xbar, best, L, ub)
             g_t = 1.0 - c_task
             g_o = K - c_orb.astype(float)
             g_t[(lam <= 0) & (g_t > 0)] = 0.0  # 가격이 0이고 더 내릴 쪽이면 움직이지 않는다

@@ -180,6 +180,71 @@ def snap_start(net: Network, solution: Solution) -> np.ndarray:
 
 EPS_SNAP = 1e-6
 
+
+def snap_nearest(net: Network, solution: Solution) -> np.ndarray:
+    """snap_start보다 덜 잃는 옮기기: 촬영마다 같은 시간창의 격자 노드를 원래 시각에 가까운 순서로 보며,
+    이미 고른 노드와 충돌하지 않는 첫 노드를 고른다 (시작 시각 순서로). 결과는 conflict·clique 모형에서 가능해다.
+    1초 시각을 쓰는 휴리스틱 해 (예: LR-DP)를 MIP 시작해로 줄 때 쓴다 (E19)."""
+    idx = {t.id: i for i, t in enumerate(net.instance.tasks)}
+    groups: dict[tuple[int, int], np.ndarray] = {}
+    order = np.lexsort((net.start, net.window, net.task))
+    keys = np.stack([net.task[order], net.window[order]], 1)
+    cut = np.flatnonzero(np.r_[True, (keys[1:] != keys[:-1]).any(1), True])
+    for a, b in zip(cut[:-1], cut[1:]):
+        groups[(int(keys[a, 0]), int(keys[a, 1]))] = order[a:b]
+    banned: set[int] = set()
+    kept = []
+    for ob in sorted(solution.observations, key=lambda o: o.start):
+        nodes = groups.get((idx[ob.task_id], ob.window))
+        if nodes is None:
+            continue
+        for u in nodes[np.argsort(np.abs(net.start[nodes] - ob.start), kind="stable")]:
+            u = int(u)
+            if u in banned:
+                continue
+            c = net.conflicts(u)
+            # u보다 앞에 있는 노드와의 충돌은 conflicts(u)가 주지 않으므로, 고른 노드 쪽에서 본 금지 목록으로 확인한다
+            kept.append(u)
+            banned.update(c.tolist())
+            break
+    # 앞쪽 노드와의 충돌을 다시 확인해 겹친 뒤쪽 노드를 뺀다 (snap_start와 같은 방식)
+    final, ban2 = [], set()
+    for u in sorted(kept):  # 노드 번호 = 시작 시각 순서 (conflicts가 이 순서로 뒤쪽만 준다)
+        if u in ban2:
+            continue
+        final.append(u)
+        ban2.update(net.conflicts(u).tolist())
+    # 빠진 촬영은 그 요청의 다른 격자 노드에 다시 넣어 본다 (이익 큰 요청부터, 궤도 전력 한도와 충돌을 지키며)
+    inst = net.instance
+    chosen = set(final)
+    tasks_in = {int(net.task[u]) for u in final}
+    power = {}
+    for u in final:
+        power[int(net.orbit[u])] = power.get(int(net.orbit[u]), 0.0) + inst.tasks[int(net.task[u])].power
+    by_task = {}
+    for (ti, _), nodes in groups.items():
+        by_task.setdefault(ti, []).append(nodes)
+    lost = sorted({idx[o.task_id] for o in solution.observations} - tasks_in, key=lambda t: -inst.tasks[t].priority)
+    for ti in lost:
+        for nodes in by_task.get(ti, []):
+            done = False
+            for u in nodes:
+                u = int(u)
+                o = int(net.orbit[u])
+                if power.get(o, 0.0) + inst.tasks[ti].power > inst.power_per_orbit + 1e-9:
+                    continue
+                if any((v in chosen) for v in net.conflicts(u).tolist()) or u in ban2:
+                    continue
+                final.append(u)
+                chosen.add(u)
+                ban2.update(net.conflicts(u).tolist())
+                power[o] = power.get(o, 0.0) + inst.tasks[ti].power
+                done = True
+                break
+            if done:
+                break
+    return np.array(sorted(final), dtype=int)
+
 _BUILDERS = {"conflict": _build_conflict, "path": _build_path, "clique": _build_clique}
 
 
@@ -199,6 +264,7 @@ def solve(
     trace_every: float = 5.0,
     start: Solution | None = None,
     params: dict | None = None,
+    snap: str = "next",
 ) -> MipResult:
     """log_file: Gurobi 로그를 이 파일에 덧붙인다 (폴더는 만들어 준다). verbose와 따로 동작한다.
 
@@ -232,7 +298,7 @@ def solve(
             m.setParam(name, value)
         if start is not None:
             init = np.zeros(net.n_nodes)
-            init[snap_start(net, start)] = 1.0
+            init[(snap_nearest if snap == "nearest" else snap_start)(net, start)] = 1.0
             y.Start = init
         m.update()
         build_time = time.time() - t0
