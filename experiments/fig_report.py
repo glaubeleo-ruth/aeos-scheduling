@@ -3,9 +3,9 @@
 사용 (저장소 루트에서):
     python experiments/fig_report.py solve      # LR-DP 60초로 해를 구해 캐시에 저장 (메모리 약 4GB)
     python experiments/fig_report.py figures    # 캐시와 E12·E13·E16 결과로 그림을 그린다
-결과: figures/fig1_map.png ~ fig9_curve.png (보고서 그림 번호와 같음)
+결과: figures/fig2_map.png, fig4, fig7~fig13 (그림 2, 3, 5, 6은 fig_orbit.py) (보고서 그림 번호와 같음)
 
-A절 그림은 같은 인스턴스, 같은 해를 쓴다. fig5 (네트워크)와 fig1 오른쪽 (지도)은 같은 위성의 같은 궤도 구간이다.
+A절 그림은 같은 인스턴스, 같은 해를 쓴다. fig11 (네트워크)와 fig2 오른쪽 (지도)은 같은 위성의 같은 궤도 구간이다.
 B절 그림은 experiments/results/E12, E13, E16의 기록을 그대로 읽는다 (새로 재지 않음).
 """
 from __future__ import annotations
@@ -119,6 +119,382 @@ def pick_pass(inst, sol):
     return sat, best_segment(shots[sat]), shots
 
 
+
+# ---------------------------------------------------------------- 왜 최적화가 필요한가 (애니메이션)
+
+def why_plans(inst, net, sat, seg):
+    """실제 궤도 구간 하나에서 세 가지 방법으로 찍을 요청을 고른다. 노드는 Δt=10초 격자, 전환 시간은 실제 계산."""
+    from aeos.instance import ORBIT_OFFSET
+    t_lo, t_hi = seg[0][0] - 40, seg[-1][0] + 40
+    idx = np.flatnonzero((net.orbit // ORBIT_OFFSET == sat) & (net.start >= t_lo) & (net.start <= t_hi))
+    idx = idx[np.argsort(net.start[idx], kind="stable")]
+    n = len(idx)
+    pri = [int(net.profit[i]) for i in idx]
+    tk = [int(net.task[i]) for i in idx]
+    E = np.zeros((n, n), bool)
+    for a in range(n):
+        for b in range(n):
+            if net.start[idx[b]] >= net.end[idx[a]] - 1e-6:
+                E[a, b] = net.has_edge(int(idx[a]), int(idx[b]))
+
+    def rule(key):
+        path, used, cur = [], set(), None
+        while len(path) < 10:
+            cand = [b for b in range(n) if tk[b] not in used and (cur is None or E[cur, b])]
+            if not cand:
+                break
+            b = min(cand, key=key)
+            path.append(b)
+            used.add(tk[b])
+            cur = b
+        return path
+
+    early = rule(lambda b: (net.start[idx[b]], -pri[b]))
+    prio = rule(lambda b: (-pri[b], net.start[idx[b]]))
+    succ = [[b for b in range(n) if E[a, b]] for a in range(n)]
+    best = [0, []]
+
+    def bound(used, left, after):
+        vals = sorted({tk[b]: pri[b] for b in range(after, n) if tk[b] not in used}.values(), reverse=True)
+        return sum(vals[:left])
+
+    def dfs(cur, used, val, path):  # 분기 한정: 요청은 한 번만, 궤도당 10장
+        if val > best[0]:
+            best[0], best[1] = val, path[:]
+        if len(path) == 10:
+            return
+        after = cur + 1 if cur is not None else 0
+        if val + bound(used, 10 - len(path), after) <= best[0]:
+            return
+        for b in sorted(succ[cur] if cur is not None else range(n), key=lambda b: -pri[b]):
+            if tk[b] in used:
+                continue
+            used.add(tk[b])
+            path.append(b)
+            dfs(b, used, val + pri[b], path)
+            path.pop()
+            used.discard(tk[b])
+
+    dfs(None, set(), 0, [])
+    # 길이 10 이하 경로 수 (같은 요청을 두 번 넣는 경로도 센다)
+    c = np.zeros((n, 10))
+    for b in range(n):
+        c[b, 0] = 1
+        for a in range(b):
+            if E[a, b]:
+                c[b, 1:] += c[a, :-1]
+    return idx, tk, pri, {"먼저 오는 요청부터": early, "가장 중요한 요청부터": prio, "최적화": best[1]}, float(c.sum())
+
+
+def fig_why(plt, inst, sol, sat, seg):
+    import io
+    from PIL import Image
+    from aeos.network import build_network
+    from aeos.transition import transition_time
+
+    net = build_network(inst, JOB["dt"])
+    idx, tk, pri, plans, n_paths = why_plans(inst, net, sat, seg)
+    x0 = seg[0][0]
+    rows_t = sorted(set(tk), key=lambda t: net.start[idx[[k for k in range(len(idx)) if tk[k] == t][0]]])
+    row = {t: r for r, t in enumerate(rows_t)}
+    prio_of = {t: p for t, p in zip(tk, pri)}
+    span = (t_lo, t_hi) = (float(net.start[idx].min() - x0) - 5, float(net.end[idx].max() - x0) + 5)
+    colors = {"먼저 오는 요청부터": C_GREEDY, "가장 중요한 요청부터": C_ALNS, "최적화": C_LRDP}
+    # 계획마다 촬영과 전환 구간
+    info = {}
+    for name, path in plans.items():
+        shots = []
+        for k, b in enumerate(path):
+            i = idx[b]
+            s0, s1 = float(net.start[i] - x0), float(net.end[i] - x0)
+            turn = None
+            if k + 1 < len(path):
+                j = idx[path[k + 1]]
+                need = transition_time(float(np.abs(net.att_start[j] - net.att_end[i]).sum()), inst.agility)
+                turn = (s1, s1 + need)
+            shots.append((s0, s1, tk[b], pri[b], turn))
+        info[name] = shots
+        print("why", name, len(shots), sum(x[3] for x in shots))
+    total = sum(prio_of.values())
+    print("why paths", f"{n_paths:.3e}", "requests", len(rows_t), "sum", total)
+
+    times = list(np.arange(t_lo, t_hi + 0.1, 5.0))
+    frames = []
+    for fi, t in enumerate(times + [t_hi] * 14):
+        fig = plt.figure(figsize=(11, 8.2), dpi=100)
+        fig.text(0.02, 0.965, f"같은 위성 (GAOFEN-10R), 같은 약 {(t_hi - t_lo) / 60:.0f}분, 같은 요청 {len(rows_t)}건 (우선순위 합 {total})을 "
+                 "세 가지 방법으로 찍으면", fontsize=13, color=C_INK, va="center")
+        fig.text(0.02, 0.935, "회색 막대 = 요청을 볼 수 있는 시간창 (행 하나 = 요청 하나, 왼쪽 숫자 = 우선순위), "
+                 "● = 찍은 촬영, 주황 띠 = 자세를 돌리는 동안 (아무것도 못 찍음), 궤도당 최대 10장",
+                 fontsize=8.5, color=C_MUTED, va="center")
+        for li, (name, shots) in enumerate(info.items()):
+            Y = 0.665 - li * 0.285
+            ax = fig.add_axes([0.25, Y, 0.58, 0.225])
+            ax.set_xlim(t_lo, t_hi)
+            ax.set_ylim(len(rows_t) - 0.3, -1.6)
+            ax.grid(False)
+            for sp in ("left", "right", "top"):
+                ax.spines[sp].set_visible(False)
+            ax.set_yticks([])
+            if li < 2:
+                ax.set_xticklabels([])
+            else:
+                ax.set_xlabel("시각 (초)", fontsize=9)
+            done = [x for x in shots if x[0] <= t]
+            taken = {x[2] for x in done}
+            for tt in rows_t:
+                ks = [k for k in range(len(idx)) if tk[k] == tt]
+                a_, b_ = float(net.start[idx[ks[0]]] - x0), float(net.start[idx[ks[-1]]] - x0)
+                missed = b_ < t and tt not in taken
+                ax.plot([a_, b_ + 0.1], [row[tt]] * 2, color="#f2c4c4" if missed and prio_of[tt] >= 9 else "#dcdbd6",
+                        lw=3.2, solid_capstyle="round", zorder=1)
+                ax.text(t_lo - 4, row[tt], f"{prio_of[tt]}", fontsize=6.5, ha="right", va="center",
+                        color=C_BAD if missed and prio_of[tt] >= 9 else C_MUTED)
+            # 전환 중 띠 (맨 위 줄)
+            for s0, s1, tt, p, turn in done:
+                ax.add_patch(plt.Rectangle((s0, -1.45), s1 - s0, 0.9, color=C_INK, lw=0, zorder=2))
+                if turn and turn[0] <= t:
+                    ax.add_patch(plt.Rectangle((turn[0], -1.45), min(turn[1], t) - turn[0], 0.9, color=C_ALNS, alpha=0.55,
+                                               lw=0, zorder=2))
+            xs = [x[0] for x in done]
+            ys = [row[x[2]] for x in done]
+            ax.plot(xs, ys, color=colors[name], lw=1.8, zorder=3)
+            ax.scatter(xs, ys, s=[18 + 4 * x[3] for x in done], color=colors[name], edgecolor="white", lw=0.8, zorder=4)
+            ax.axvline(min(t, t_hi), color=C_INK, lw=0.8, alpha=0.5)
+            score = sum(x[3] for x in done)
+            fig.text(0.02, Y + 0.19, name, fontsize=11.5, color=colors[name] if name != "먼저 오는 요청부터" else C_INK,
+                     va="center", weight="bold")
+            fig.text(0.85, Y + 0.13, f"{len(done)}장", fontsize=16, color=C_INK, va="center")
+            fig.text(0.85, Y + 0.07, f"{score}점", fontsize=22, color=colors[name], va="center")
+            missed_hi = sum(1 for tt in rows_t if prio_of[tt] >= 9 and tt not in taken
+                            and float(net.start[idx[[k for k in range(len(idx)) if tk[k] == tt][-1]]] - x0) < t)
+            fig.text(0.85, Y + 0.02, f"놓친 9~10점 요청 {missed_hi}건", fontsize=8.5, color=C_BAD, va="center")
+            desc = {"먼저 오는 요청부터": "다음에 찍을 수 있는 요청 중\n가장 이른 것을 찍는다",
+                    "가장 중요한 요청부터": "다음에 찍을 수 있는 요청 중\n우선순위가 가장 높은 것을 찍는다",
+                    "최적화": "구간 전체를 보고 우선순위\n합이 가장 큰 순서를 고른다"}[name]
+            fig.text(0.02, Y + 0.13, desc, fontsize=8.5, color=C_MUTED, va="center", linespacing=1.5)
+        if fi >= len(times):
+            fig.text(0.5, 0.008, f"이 구간에서 고를 수 있는 촬영 순서는 수백억 가지다. "
+                     "하나를 찍으면 자세를 돌리는 동안 다른 요청을 놓치므로, 눈앞의 규칙 하나로 고르면 손해를 본다.",
+                     fontsize=9.5, color=C_INK, ha="center", va="bottom",
+                     bbox=dict(boxstyle="round,pad=0.4", fc="#fff4ec", ec=C_ALNS, lw=1))
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=100)
+        plt.close(fig)
+        buf.seek(0)
+        frames.append(Image.open(buf).convert("RGB"))
+    frames[-1].save(OUT / "fig1_why.png")
+    pal = [f.quantize(colors=64, method=Image.Quantize.MEDIANCUT) for f in frames]
+    pal[0].save(OUT / "fig1_why.gif", save_all=True, append_images=pal[1:], duration=[150] * (len(pal) - 1) + [2500],
+                loop=0, optimize=True)
+    print("why frames", len(frames))
+
+
+def fig_why_map(plt, inst, sol, sat, seg):
+    """그림 1: 같은 궤도 구간을 세 가지 방법으로 찍는 모습을 지도 위에서. 위성은 실제 지상 궤적을 따라 움직인다."""
+    import io
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+    from datetime import datetime, timezone
+    from PIL import Image
+    from aeos.instance import SATELLITE_OFFSET
+    from aeos.network import build_network
+    from aeos.transition import transition_time
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import orbit as orb
+    from regen_windows import START as T0, SatTrack
+
+    net = build_network(inst, JOB["dt"])
+    idx, tk, pri, plans, n_paths = why_plans(inst, net, sat, seg)
+    del net
+    xy = coords()
+    x0 = seg[0][0]
+    loc0 = x0 - sat * SATELLITE_OFFSET  # 시나리오 시작 후 초
+    tasks = sorted(set(tk))
+    tid = {t: inst.tasks[t].id for t in tasks}
+    prio_of = {t: p for t, p in zip(tk, pri)}
+    t_lo = -45.0
+    t_hi = max(float(x) for x in [0]) + 0
+    # 노드 시각 (구간 첫 촬영 기준)
+    net_start = {}
+    net2 = build_network(inst, JOB["dt"])
+    for k, i in enumerate(idx):
+        net_start.setdefault(tk[k], []).append(float(net2.start[i] - x0))
+    info = {}
+    for name, path in plans.items():
+        shots = []
+        for k, b in enumerate(path):
+            i = idx[b]
+            s0, s1 = float(net2.start[i] - x0), float(net2.end[i] - x0)
+            turn = None
+            if k + 1 < len(path):
+                j = idx[path[k + 1]]
+                need = transition_time(float(np.abs(net2.att_start[j] - net2.att_end[i]).sum()), inst.agility)
+                turn = (s1, s1 + need)
+            shots.append((s0, s1, tk[b], pri[b], turn))
+        info[name] = shots
+    t_hi = max(max(v) for v in net_start.values()) + 20
+    del net2
+    # 위성 지상 궤적 (파일의 궤도 요소, 이 구간의 요청은 모두 분포 요청이라 시간창과 일치)
+    r = json.loads((ROOT / "data" / "processed" / "output_s20" / "Sats20_M1000_T7d_dist0.json").read_text())
+    sat_raw = r["satellites"][sat]
+    del r
+    secs = np.arange(int(loc0 + t_lo - 120), int(loc0 + t_hi + 121), 1).astype(float)
+    mats = orb.eci_to_ecef_matrices(T0, secs)
+    trk = SatTrack(sat_raw, mats, secs)
+    la_s, lo_s, _ = orb.ecef_to_latlon(trk.r_ecef)
+    sub = lambda t: (la_s[int(round(loc0 + t - secs[0]))], lo_s[int(round(loc0 + t - secs[0]))])  # noqa: E731
+    pts = np.array([xy[tid[t]] for t in tasks])
+    # 지역 좌표: x = 위성 진행 방향 거리 (km), y = 진행 방향 왼쪽으로의 거리 (km). 접평면 투영
+    def unit(la, lo):
+        la, lo = np.radians(la), np.radians(lo)
+        return np.stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)], axis=-1)
+    U = unit(la_s, lo_s)
+    cvec = U[len(U) // 2]
+    fwd = U[-1] - U[0]
+    fwd = fwd - (fwd @ cvec) * cvec
+    fwd /= np.linalg.norm(fwd)
+    left = np.cross(cvec, fwd)
+    RE = 6371.0
+
+    def to_xy(la, lo):
+        v = unit(np.asarray(la, float), np.asarray(lo, float))
+        d = v @ cvec
+        return RE * (v @ fwd) / d, RE * (v @ left) / d
+
+    sx_all, sy_all = to_xy(la_s, lo_s)
+    px0, py0 = to_xy(pts[:, 0], pts[:, 1])  # 실제 위치 (km)
+    # 가까운 요청끼리 원이 겹치지 않게 표시 위치를 벌린다 (실제 위치에는 작은 점과 가는 선을 남김)
+    MIN_D = 180.0  # km, 그림에서 원 지름 (약 110km)보다 넉넉히
+    px, py = px0.copy(), py0.copy()
+    for _ in range(600):
+        moved = False
+        for i_ in range(len(px)):
+            for j_ in range(i_ + 1, len(px)):
+                dx, dy = px[j_] - px[i_], py[j_] - py[i_]
+                d = np.hypot(dx, dy)
+                if d < MIN_D:
+                    if d < 1e-6:
+                        dx, dy, d = 1.0, 0.0, 1.0
+                    push = (MIN_D - d) / 2 * 0.6
+                    px[i_] -= dx / d * push
+                    py[i_] -= dy / d * push
+                    px[j_] += dx / d * push
+                    py[j_] += dy / d * push
+                    moved = True
+        px += (px0 - px) * 0.02  # 실제 위치 쪽으로 약하게 당긴다
+        py += (py0 - py) * 0.02
+        if not moved:
+            break
+    xmin, xmax = min(px.min(), sx_all[int(round(loc0 + t_lo - secs[0]))]) - 150, max(px.max(), sx_all[int(round(loc0 + t_hi - secs[0]))]) + 150
+    ymin, ymax = min(py.min(), sy_all.min()) - 220, max(py.max(), sy_all.max()) + 220
+    # 해안선과 육지 (Natural Earth 50m)를 같은 좌표로
+    from shapely.geometry import box as sbox
+    region = sbox(lo_s.min() - 25, min(la_s.min(), pts[:, 0].min()) - 15, lo_s.max() + 25, max(la_s.max(), pts[:, 0].max()) + 15)
+    land_polys = []
+    for g in cfeature.LAND.with_scale("50m").geometries():
+        g = g.intersection(region)
+        if g.is_empty:
+            continue
+        for poly in getattr(g, "geoms", [g]):
+            if poly.geom_type != "Polygon":
+                continue
+            lo_, la_ = np.array(poly.exterior.coords).T
+            land_polys.append(np.column_stack(to_xy(la_, lo_)))
+    colors = {"먼저 오는 요청부터": C_GREEDY, "가장 중요한 요청부터": C_ALNS, "최적화": C_LRDP}
+    desc = {"먼저 오는 요청부터": "다음에 찍을 수 있는 요청 중\n가장 이른 것을 찍는다", "가장 중요한 요청부터": "다음에 찍을 수 있는 요청 중\n우선순위가 가장 높은 것을 찍는다",
+            "최적화": "구간 전체를 보고 우선순위\n합이 가장 큰 순서를 고른다"}
+    total = sum(prio_of.values())
+    times = list(np.arange(t_lo, t_hi + 0.1, 4.0))
+    frames = []
+    W_in = 11.0
+    map_w = 0.72
+    aspect = (ymax - ymin) / (xmax - xmin)
+    row_h_in = W_in * map_w * aspect
+    H_in = 3 * row_h_in + 1.7
+    sat_name = sat_label(inst.meta['satellites'][inst.meta['satellite_index'].index(sat)])
+    for fi, t in enumerate(times + [times[-1]] * 15):
+        fig = plt.figure(figsize=(W_in, H_in), dpi=100)
+        top = 1 - 1.05 / H_in
+        fig.text(0.015, 1 - 0.3 / H_in, f"위성 {sat_name}이 약 {(t_hi - t_lo) / 60:.0f}분 동안 지나가며 요청 {len(tasks)}건 "
+                 f"(우선순위 합 {total}) 가운데 무엇을 찍을까", fontsize=13, color=C_INK, va="center")
+        fig.text(0.015, 1 - 0.55 / H_in, "위성은 왼쪽에서 오른쪽으로 간다. 원 = 요청 (숫자 = 우선순위), 파란 점 = 위성 바로 아래 지점, "
+                 "주황 선 = 방금 찍은 요청, 주황 고리 = 자세를 돌리는 중 (이때는 못 찍음)",
+                 fontsize=8.5, color=C_MUTED, va="center")
+        fig.text(0.015, 1 - 0.78 / H_in, "가까운 요청은 원이 겹치지 않게 벌려 그렸고, 작은 검은 점이 실제 위치다. 한 바퀴에 최대 10장",
+                 fontsize=8.5, color=C_MUTED, va="center")
+        for li, (name, shots) in enumerate(info.items()):
+            y0 = top - (li + 1) * row_h_in / H_in
+            ax = fig.add_axes([0.015, y0 + 0.004, map_w, row_h_in / H_in - 0.008])
+            ax.set_xlim(xmin, xmax)
+            ax.set_ylim(ymin, ymax)
+            ax.set_aspect("equal")
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.set_facecolor("#eef2f6")
+            for sp in ax.spines.values():
+                sp.set_edgecolor("#b9b8b3")
+            for poly in land_polys:
+                ax.fill(poly[:, 0], poly[:, 1], color="#f3f2ec", ec="#9a9a9a", lw=0.5, zorder=1)
+            ax.plot(sx_all, sy_all, color=C_LRDP, lw=0.9, alpha=0.35, zorder=2)
+            done = [x for x in shots if x[0] <= t]
+            taken = {x[2] for x in done}
+            if len(done) > 1:
+                ax.plot([px[tasks.index(x[2])] for x in done], [py[tasks.index(x[2])] for x in done], color=colors[name],
+                        lw=0.9, alpha=0.5, zorder=3)
+            for k in range(len(tasks)):
+                if np.hypot(px[k] - px0[k], py[k] - py0[k]) > 15:
+                    ax.plot([px0[k], px[k]], [py0[k], py[k]], color="#9a9a9a", lw=0.6, zorder=3)
+                ax.scatter([px0[k]], [py0[k]], s=5, color=C_INK, zorder=3)
+            for k, tt in enumerate(tasks):
+                passed = max(net_start[tt]) < t and tt not in taken
+                if tt in taken:
+                    fc, ec, tc = colors[name], "white", "white"
+                elif passed:
+                    fc, ec, tc = "#e6e5e1", (C_BAD if prio_of[tt] >= 9 else "#bdbcb7"), (C_BAD if prio_of[tt] >= 9 else C_MUTED)
+                else:
+                    fc, ec, tc = "white", C_INK, C_INK
+                ax.scatter([px[k]], [py[k]], s=70 + 9 * prio_of[tt], color=fc, edgecolor=ec, lw=1.2, zorder=4)
+                ax.text(px[k], py[k], f"{prio_of[tt]}", fontsize=7.5, ha="center", va="center", color=tc, zorder=5)
+            k_t = int(round(loc0 + min(t, t_hi) - secs[0]))
+            sxx, syy = sx_all[k_t], sy_all[k_t]
+            for x in [x for x in done if x[0] <= t <= x[1] + 12]:
+                k = tasks.index(x[2])
+                ax.plot([sxx, px0[k]], [syy, py0[k]], color=C_ALNS, lw=2.2, zorder=6)
+            if [x for x in done if x[4] and x[4][0] <= t <= x[4][1]]:
+                ax.scatter([sxx], [syy], s=380, facecolor="none", edgecolor=C_ALNS, lw=2.4, zorder=6)
+            ax.scatter([sxx], [syy], s=90, color=C_LRDP, edgecolor="white", lw=1.3, zorder=7)
+            if li == 2:
+                ax.plot([xmax - 560, xmax - 60], [ymin + 90, ymin + 90], color=C_INK, lw=1.5, zorder=8)
+                ax.text(xmax - 310, ymin + 130, "500km", fontsize=8, ha="center", color=C_INK, zorder=8)
+            score = sum(x[3] for x in done)
+            missed = sum(1 for tt in tasks if prio_of[tt] >= 9 and tt not in taken and max(net_start[tt]) < t)
+            xr = 0.015 + map_w + 0.02
+            yc = y0 + row_h_in / H_in / 2
+            fig.text(xr, yc + 0.075 * 7.2 / H_in * 1.6, name, fontsize=12.5, color=colors[name] if li else C_INK, va="center",
+                     weight="bold")
+            fig.text(xr, yc + 0.03 * 7.2 / H_in * 1.6, desc[name], fontsize=8.5, color=C_MUTED, va="center", linespacing=1.4)
+            fig.text(xr, yc - 0.035 * 7.2 / H_in * 1.6, f"{len(done)}장", fontsize=14, color=C_INK, va="center")
+            fig.text(xr + 0.07, yc - 0.035 * 7.2 / H_in * 1.6, f"{score}점", fontsize=22, color=colors[name], va="center")
+            fig.text(xr, yc - 0.085 * 7.2 / H_in * 1.6, f"놓친 9~10점 {missed}건", fontsize=9, color=C_BAD, va="center")
+        utc = T0.timestamp() + loc0 + t
+        kst = datetime.fromtimestamp(utc, tz=timezone.utc).astimezone(__import__("datetime").timezone(__import__("datetime").timedelta(hours=9)))
+        fig.text(0.985, 1 - 0.3 / H_in, f"{kst:%m월 %d일 %H:%M:%S} (한국 시각)", fontsize=10, color=C_INK, ha="right", va="center")
+        if fi >= len(times):
+            fig.text(0.5, 0.35 / H_in, "같은 위성, 같은 요청, 같은 규칙인데 고르는 방법에 따라 결과가 크게 다르다.\n하나를 찍으면 자세를 돌리는 동안 "
+                     "다른 요청을 놓치므로, 눈앞의 규칙 하나로 고르면 손해를 본다.", fontsize=10, color=C_INK, ha="center", va="center",
+                     linespacing=1.5, bbox=dict(boxstyle="round,pad=0.45", fc="#fff4ec", ec=C_ALNS, lw=1))
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=100)
+        plt.close(fig)
+        buf.seek(0)
+        frames.append(Image.open(buf).convert("RGB"))
+    frames[-1].save(OUT / "fig1_why.png")
+    pal = [f.quantize(colors=96, method=Image.Quantize.MEDIANCUT) for f in frames]
+    pal[0].save(OUT / "fig1_why.gif", save_all=True, append_images=pal[1:], duration=[160] * (len(pal) - 1) + [2500],
+                loop=0, optimize=True)
+    print("why map frames", len(frames), "span", t_lo, t_hi, {k: (len(v), sum(x[3] for x in v)) for k, v in info.items()})
+
 # ---------------------------------------------------------------- A1 네트워크
 
 def fig_network(plt, inst, sol, sat, seg):
@@ -197,7 +573,7 @@ def fig_network(plt, inst, sol, sat, seg):
     fig.text(0.01, 0.005, "자료: EOS-Bench output_s20·output_re_s20, 24시간 0시 인스턴스. 행 = 요청, 회색 막대 = 시간창, "
              "점 = Δt=10초 촬영 시작 후보. 원 크기 = 우선순위.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.02, 1, 1))
-    fig.savefig(OUT / "fig5_network.png", dpi=170)
+    fig.savefig(OUT / "fig9_network.png", dpi=170)
     plt.close(fig)
     print("a1", sat_name, "orbit", orbit, "rows", len(tasks_here), "nodes", len(idx), "ok", n_ok, "bad", n_bad)
 
@@ -275,7 +651,7 @@ def fig_timeline(plt, inst, sol, shots):
     print("a2 sats per task", dict(zip(v2.tolist(), f2.tolist())))
     fig.text(0.01, 0.01, "자료: EOS-Bench, 24시간 0시 인스턴스 (요청 2,773건). 해: LR-DP 60초 (맥북 8스레드).", fontsize=8,
              color=C_MUTED)
-    fig.savefig(OUT / "fig6_timeline.png", dpi=170)
+    fig.savefig(OUT / "fig10_timeline.png", dpi=170)
     plt.close(fig)
     print("a2 example", ex.id, len(ex.windows), "full orbits", int((counts == 10).sum()), len(orbits))
 
@@ -289,8 +665,8 @@ def fig_map(plt, inst, sol, sat, seg, shots):
 
     xy = coords()
     chosen = {o.task_id for o in sol.observations}
-    fig = plt.figure(figsize=(15, 6.4))
-    ax = fig.add_axes([0.01, 0.1, 0.6, 0.8], projection=ccrs.PlateCarree())
+    fig = plt.figure(figsize=(12, 6.6))
+    ax = fig.add_axes([0.01, 0.09, 0.98, 0.84], projection=ccrs.PlateCarree())
     ax.set_global()
     ax.add_feature(cfeature.LAND, facecolor="#f1f1ee")
     ax.add_feature(cfeature.OCEAN, facecolor="#eef2f6")
@@ -302,53 +678,11 @@ def fig_map(plt, inst, sol, sat, seg, shots):
                label=f"못 찍은 요청 ({len(miss):,})")
     ax.scatter(pts[:, 1], pts[:, 0], s=[3 + 1.6 * t.priority for t in got], color=C_LRDP, alpha=0.75, lw=0,
                transform=ccrs.PlateCarree(), label=f"찍은 요청 ({len(got):,}, 크기 = 우선순위)")
-    seq = np.array([xy[tid] for _, _, tid, _ in seg])
-    lo, la = seq[:, 1], seq[:, 0]
-    pad = 1.5
-    ext = [lo.min() - pad, lo.max() + pad, la.min() - pad, la.max() + pad]
-    half = max(ext[1] - ext[0], 0.75 * (ext[3] - ext[2])) / 2  # 오른쪽 칸이 너무 가늘지 않게
-    mid = (ext[0] + ext[1]) / 2
-    ext[0], ext[1] = mid - half, mid + half
-    ax.plot([ext[0], ext[1], ext[1], ext[0], ext[0]], [ext[2], ext[2], ext[3], ext[3], ext[2]], color=C_INK, lw=1,
-            transform=ccrs.PlateCarree())
     ax.legend(loc="lower left", fontsize=9, framealpha=0.9, frameon=True)
     ax.set_title(f"요청 {inst.n_tasks:,}건의 위치와 하루 동안 찍은 요청 (위성 16대)", loc="left", fontsize=12)
-
-    ax2 = fig.add_axes([0.63, 0.16, 0.36, 0.72], projection=ccrs.PlateCarree())
-    ax2.set_extent(ext, crs=ccrs.PlateCarree())
-    ax2.add_feature(cfeature.LAND, facecolor="#f1f1ee")
-    ax2.add_feature(cfeature.OCEAN, facecolor="#eef2f6")
-    ax2.add_feature(cfeature.COASTLINE, linewidth=0.5, edgecolor="#9a9a9a")
-    ax2.add_feature(cfeature.BORDERS, linewidth=0.3, edgecolor="#bdbdbd")
-    inside = [t for t in inst.tasks if t.id not in {s[2] for s in seg}
-              and ext[0] <= xy[t.id][1] <= ext[1] and ext[2] <= xy[t.id][0] <= ext[3]]
-    if inside:
-        ax2.scatter([xy[t.id][1] for t in inside], [xy[t.id][0] for t in inside], s=14, marker="x", color="#9a9a9a",
-                    lw=0.8, transform=ccrs.PlateCarree(), label="이 구간에서 안 찍은 요청")
-    for k in range(len(seq) - 1):
-        ax2.annotate("", xy=(lo[k + 1], la[k + 1]), xytext=(lo[k], la[k]), xycoords=ccrs.PlateCarree()._as_mpl_transform(ax2),
-                     arrowprops=dict(arrowstyle="-|>", color=C_INK, lw=0.9, shrinkA=6, shrinkB=6))
-    ax2.scatter(lo, la, s=[30 + 10 * inst.task(tid).priority for _, _, tid, _ in seg], color=C_LRDP,
-                edgecolor="white", zorder=4, transform=ccrs.PlateCarree(), label="찍은 순서 (크기 = 우선순위)")
-    fig.canvas.draw()
-    tr = ccrs.PlateCarree()._as_mpl_transform(ax2)
-    pts_px = tr.transform(np.column_stack([lo, la]))
-    side = np.where(np.arange(len(lo)) % 2 == 0, 1.0, -1.0)
-    start = pts_px + np.column_stack([side * 14 * fig.dpi / 72, np.zeros(len(lo))])
-    lab_px = repel(ax2, pts_px, start, min_d=12 * fig.dpi / 72)
-    off_pt = (lab_px - pts_px) * 72 / fig.dpi  # 저장 dpi와 상관없도록 점 단위 오프셋으로
-    for n, (x, y, (ox, oy)) in enumerate(zip(lo, la, off_pt), 1):
-        ax2.annotate(f"{n}", (x, y), xycoords=tr, xytext=(ox, oy), textcoords="offset points",
-                     fontsize=9, color=C_INK, ha="center", va="center", zorder=6,
-                     arrowprops=dict(arrowstyle="-", color=C_MUTED, lw=0.5, shrinkA=4, shrinkB=5))
-    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.02), fontsize=8, ncol=2)
-    sat_name = inst.meta["satellites"][inst.meta["satellite_index"].index(sat)]
-    dur = seg[-1][1] - seg[0][1]
-    ax2.set_title(f"확대: {sat_label(sat_name)}, 궤도 {seg[0][3] % ORBIT_OFFSET}\n"
-                  f"{len(seg)}장을 {dur:.0f}초 동안 (그림 5와 같은 구간)", loc="left", fontsize=11)
     fig.text(0.01, 0.03, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건), 24시간 0시. "
-             "해: LR-DP 60초 (맥북 8스레드). 위성 지상궤적은 그리지 않았다 (요청 좌표만 데이터에 있음).", fontsize=8, color=C_MUTED)
-    fig.savefig(OUT / "fig1_map.png", dpi=170)
+             "해: LR-DP 60초 (맥북 8스레드).", fontsize=8, color=C_MUTED)
+    fig.savefig(OUT / "fig2_map.png", dpi=170)
     plt.close(fig)
     print("a3", len(got), len(miss))
 
@@ -414,7 +748,7 @@ def fig_attitude(plt, inst, sol):
     tt = np.arange(w.start, w.end + 0.5, 1.0)
     att = np.array([w.attitude(x) for x in tt])
     x = tt - w.start
-    for k, (lab, c) in enumerate((("roll (좌우 기울기)", C_LRDP), ("pitch (앞뒤 기울기)", C_ALNS), ("yaw (회전)", C_GREEDY))):
+    for k, (lab, c) in enumerate((("roll", C_LRDP), ("pitch", C_ALNS), ("yaw", C_GREEDY))):
         a.plot(x, att[:, k], color=c, lw=2, label=lab)
     for xx, txt in ((0, "일찍 찍으면"), (x[-1] - t.duration, "늦게 찍으면")):
         at = w.attitude(w.start + xx)
@@ -445,7 +779,7 @@ def fig_attitude(plt, inst, sol):
     fig.text(0.01, 0.01, f"자료: EOS-Bench 시간창의 1초 간격 자세 각도 (요청 '서울', 24시간 0시 인스턴스), 전환 시간 식은 EOS-Bench의 "
              f"Standard-Agility 모델.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
-    fig.savefig(OUT / "fig2_attitude.png", dpi=170)
+    fig.savefig(OUT / "fig4_attitude.png", dpi=170)
     plt.close(fig)
 
 
@@ -531,7 +865,7 @@ def fig_concept(plt):
     fig.text(0.01, 0.01, "회색 막대 = 시간창, 회색 점 = 촬영 시작 후보 (노드), 굵은 선 = 위성마다 고른 경로 (해). "
              "간선은 같은 위성 안에서, 시간이 앞으로 가는 방향으로만 있다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig4_concept.png", dpi=170)
+    fig.savefig(OUT / "fig8_concept.png", dpi=170)
     plt.close(fig)
     print("concept done")
 
@@ -568,7 +902,7 @@ def fig_requests(plt, inst):
     fig.text(0.01, 0.01, f"자료: EOS-Bench, 24시간 0시 인스턴스 (시간창이 있는 요청 {inst.n_tasks:,}건: 분포 {int((~city).sum()):,}, "
              f"도시 {int(city.sum()):,}).", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.05, 1, 1))
-    fig.savefig(OUT / "fig3_requests.png", dpi=170)
+    fig.savefig(OUT / "fig7_requests.png", dpi=170)
     plt.close(fig)
     print("requests: prio mean", pr.mean(), "dur", du.min(), du.max(), du.mean(), "nw", nw.mean(), np.median(nw),
           "city", int(city.sum()), "dist", int((~city).sum()))
@@ -655,7 +989,7 @@ def fig_scale(plt):
              "오른쪽 가로축은 노드 수 순서. 48h S16은 Gurobi 상한이 없어 자명한 상한 (우선순위 합 15,675) 대비 갭이다.",
              fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(OUT / "fig7_scale.png", dpi=170)
+    fig.savefig(OUT / "fig11_scale.png", dpi=170)
     plt.close(fig)
     print("b1 done")
 
@@ -706,7 +1040,7 @@ def fig_curve(plt):
     fig.text(0.01, 0.01, "자료: experiments/results/E16 (Colab CPU 8코어). Gurobi는 60초까지 해가 없고, 66초부터 1200초 직전까지 "
              "탐욕 시작해 (5.4%) 그대로다.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig9_curve.png", dpi=170)
+    fig.savefig(OUT / "_curve.png", dpi=170)
     plt.close(fig)
     print("b2 done; grb trace", tr[:4].tolist(), tr[-3:].tolist())
 
@@ -753,10 +1087,31 @@ def fig_gurobi_time(plt):
     fig.text(0.01, 0.01, "자료: experiments/results/E16. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한.", fontsize=8,
              color=C_MUTED)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig8_gurobi_time.png", dpi=170)
+    fig.savefig(OUT / "_gurobi_time.png", dpi=170)
     plt.close(fig)
     for o in out:
         print("b3", o)
+
+
+def fig_gurobi_combo():
+    """그림 (가) 24시간 0시의 시간에 따른 최선해와 (나) 9개 인스턴스의 Gurobi 시간 분해를 한 그림으로 합친다."""
+    from PIL import Image, ImageDraw, ImageFont
+    a = Image.open(OUT / "_curve.png").convert("RGB")
+    b = Image.open(OUT / "_gurobi_time.png").convert("RGB")
+    w = max(a.width, b.width)
+    out = Image.new("RGB", (w, a.height + b.height + 40), "white")
+    out.paste(a, ((w - a.width) // 2, 0))
+    out.paste(b, ((w - b.width) // 2, a.height + 40))
+    d = ImageDraw.Draw(out)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/AppleGothic.ttf", 34)
+    except OSError:
+        font = ImageFont.load_default()
+    d.text((8, 4), "(가)", fill=C_INK, font=font)
+    d.text((8, a.height + 44), "(나)", fill=C_INK, font=font)
+    out.save(OUT / "fig12_gurobi.png")
+    (OUT / "_curve.png").unlink()
+    (OUT / "_gurobi_time.png").unlink()
 
 
 def cmd_figures(args):
@@ -766,6 +1121,13 @@ def cmd_figures(args):
         fig_scale(plt)
         fig_curve(plt)
         fig_gurobi_time(plt)
+        fig_gurobi_combo()
+    if args.only == "why":
+        inst = load_instance()
+        d, sol = load_solution(inst)
+        sat, seg, shots = pick_pass(inst, sol)
+        fig_why_map(plt, inst, sol, sat, seg)
+        return
     if args.only in (None, "a", "concept"):
         fig_concept(plt)
     if args.only in (None, "a"):
@@ -786,7 +1148,7 @@ def main():
     s.add_argument("--time-limit", type=float, default=60.0)
     s.add_argument("--threads", type=int, default=8)
     f = sub.add_parser("figures")
-    f.add_argument("--only", choices=["a", "b", "concept"])
+    f.add_argument("--only", choices=["a", "b", "concept", "why"])
     args = ap.parse_args()
     {"solve": cmd_solve, "figures": cmd_figures}[args.cmd](args)
 
