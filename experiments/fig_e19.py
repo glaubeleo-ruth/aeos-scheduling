@@ -61,7 +61,7 @@ def fig_warm(plt):
         ts, gs = _step(row["warm"]["trace"], ub, end)
         ax.step(ts, gs, where="post", color=C_GRB, lw=1.8, label="Gurobi, LR-DP 시작해 (E19)")
         lg = 100 * (ub - row["lrdp"]) / ub
-        ax.axhline(lg, color=C_LRDP, ls="--", lw=1.2, label="LR-DP 60초 해 (시작해로 준 것)")
+        ax.axhline(lg, color=C_LRDP, ls="--", lw=1.2, label="LR-DP만 60초 (8스레드, 격자로 옮기기 전)")
         ax.set_yscale("symlog", linthresh=0.1)
         ax.set_yticks([0, 0.1, 0.3, 1, 3, 10], ["0", "0.1", "0.3", "1", "3", "10"])
         ax.set_ylim(-0.01, 12)
@@ -71,7 +71,7 @@ def fig_warm(plt):
     axs[0].set_ylabel("기준 상한 대비 갭 (%)")
     fig.legend(*axs[0].get_legend_handles_labels(), fontsize=8.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.06))
     fig.text(0.01, 0.01, "자료: experiments/results/E19/warm.jsonl, E17/results.jsonl (Colab CPU 8코어, Gurobi 8스레드, MIPFocus=1, 1200초). "
-             "선이 없는 구간은 Gurobi가 아직 해를 갖지 못한 시간이다.", fontsize=8, color=C_MUTED)
+             "녹색 선의 시작은 LR-DP 해를 Δt=10초 격자로 옮긴 값이다. 선이 없는 구간은 Gurobi가 아직 해를 갖지 못한 시간.", fontsize=8, color=C_MUTED)
     fig.tight_layout(rect=(0, 0.13, 1, 1))
     fig.savefig(OUT / "fig22_warm.png", dpi=170)
     plt.close(fig)
@@ -99,7 +99,7 @@ def fig_fixopt(plt):
         return None
     g, f = t
     keys = sorted(g, key=lambda k: int(k.split("_s")[1]))
-    fig, axs = plt.subplots(1, 2, figsize=(12, 4.0), width_ratios=[1.25, 1])
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4.4), width_ratios=[1.25, 1])
     ax = axs[0]
     for i, k in enumerate(keys):
         for arm, label, c, m in ARMS:
@@ -110,29 +110,40 @@ def fig_fixopt(plt):
     ax.set_xlabel("기준 상한 대비 갭 (%)")
     ax.set_title("인스턴스별 최종 갭 (1스레드)", loc="left", fontsize=11)
     ax.grid(axis="y", visible=False)
-    # 오른쪽: 0시 인스턴스의 시간별 갭
+    ax.axvline(0, color=C_MUTED, lw=0.8, zorder=1)
+    # 오른쪽: 6개 인스턴스 평균 갭의 시간 변화 (30초부터, 팔마다 자기 예산까지)
     ax = axs[1]
-    k0 = keys[0]
-    ub = e17_ub()[k0]
+    ubs = e17_ub()
+    budget = {"lrdp300": 300, "lrdp60+fo240": 300, "lrdp300+fo300": 600}
     for arm, label, c, m in ARMS:
-        r = next((r for r in f if r["instance"] == k0 and r["arm"] == arm), None)
-        if r is None:
+        per = []
+        for k in keys:
+            r = next((r for r in f if r["instance"] == k and r["arm"] == arm), None)
+            if r is None:
+                break
+            pts = {int(T): v for T, v in r["lrdp_at"].items() if v}
+            for T, v in (r.get("fo_at") or {}).items():
+                if v:
+                    pts[int(T)] = max(v, pts.get(int(T), 0))
+            per.append({T: 100 * (ubs[k] - v) / ubs[k] for T, v in pts.items() if 30 <= T <= budget[arm]})
+        if len(per) != len(keys):
             continue
-        pts = {int(T): v for T, v in r["lrdp_at"].items() if v}
-        for T, v in (r.get("fo_at") or {}).items():
-            if v:
-                pts[int(T)] = max(v, pts.get(int(T), 0))
-        Ts = sorted(pts)
-        ax.plot(Ts, [100 * (ub - pts[T]) / ub for T in Ts], marker=m, ms=4.5, lw=1.5, color=c, label=label)
+        Ts = sorted(set.intersection(*(set(p) for p in per)))
+        ax.plot(Ts, [np.mean([p[T] for p in per]) for T in Ts], marker=m, ms=5, lw=1.6, color=c, label=label)
     ax.set_xscale("log")
-    ax.set_xticks([10, 30, 60, 120, 300, 600], ["10", "30", "60", "120", "300", "600"])
+    ax.set_xticks([30, 60, 120, 300, 600], ["30", "60", "120", "300", "600"])
+    ax.xaxis.set_minor_formatter(plt.NullFormatter())
     ax.set_xlabel("시간 (초)", fontsize=9)
-    ax.set_title(f"{k0.replace('_s', ' ')}시: 시간에 따른 갭", loc="left", fontsize=11)
+    ax.set_ylabel("평균 갭 (%)", fontsize=9)
+    ax.set_title(f"{len(keys)}개 평균: 시간에 따른 갭", loc="left", fontsize=11)
     ax.axvline(60, color=C_MUTED, ls="--", lw=1)
-    fig.legend(*axs[0].get_legend_handles_labels(), fontsize=8.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.06))
-    fig.text(0.01, 0.01, "자료: experiments/results/E19/fixopt.jsonl (Colab CPU, 모두 1스레드). 구간 MIP: 120분 구간을 풀어 주고 Gurobi로 한 번 20초까지 푼다. "
-             "기준 상한은 E17.", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.13, 1, 1))
+    ax.text(62, ax.get_ylim()[1] * 0.92, "구간 MIP 시작 (녹색)", fontsize=8, color=C_MUTED, va="top")
+    fig.legend(*axs[0].get_legend_handles_labels(), fontsize=8.5, loc="lower center", ncol=3, bbox_to_anchor=(0.5, 0.085))
+    fig.text(0.01, 0.045, "자료: experiments/results/E19/fixopt.jsonl (Colab CPU, 모두 1스레드). 구간 MIP: 120분 구간을 풀어 주고 Gurobi로 한 번 20초까지 푼다. "
+             "기준 상한은 E17 (0보다 작은 갭은 1초 시각을 쓴 해가 격자 모형의 상한을 넘은 것).", fontsize=8, color=C_MUTED)
+    fig.text(0.01, 0.01, "24h 24~120시의 녹색·주황은 다시 돌린 세션 (LR-DP 반복이 첫 실행보다 약 40% 느림)에서, 파랑은 첫 실행에서 나왔다. "
+             "오른쪽 60초 전의 차이는 이 속도 차이다.", fontsize=8, color=C_MUTED)
+    fig.tight_layout(rect=(0, 0.16, 1, 1))
     fig.savefig(OUT / "fig23_fixopt.png", dpi=170)
     plt.close(fig)
     return {k: {a: round(v, 3) for a, v in d.items()} for k, d in g.items()}
