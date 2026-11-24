@@ -11,6 +11,7 @@ from test_path_dp import make
 def _compiled():
     """numba를 먼저 컴파일해 둔다. 새 머신에서는 첫 컴파일이 몇 초 걸려 시간 한도를 다 쓴다."""
     solve(make(seed=0, n_tasks=4), time_limit=0.1)
+    solve(make(seed=0, n_tasks=4), time_limit=0.3, polish_share=0.2)  # 다듬기 (ALNS) 경로도 미리 컴파일
 
 
 @pytest.mark.parametrize("seed", range(4))

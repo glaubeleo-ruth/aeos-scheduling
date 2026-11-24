@@ -34,6 +34,7 @@ E10, E11의 "어려운 경우" (12시간 ×4, 무제한)는 증명만 어려웠�
 from __future__ import annotations
 
 import argparse
+import os
 import dataclasses
 import hashlib
 import json
@@ -53,7 +54,9 @@ from aeos.network import build_network  # noqa: E402
 
 DATA = ROOT / "data" / "processed"
 POOL = [DATA / "output_s20" / f"Sats20_M1000_T7d_dist{i}.json" for i in (0, 1)]
-POOL += [DATA / "output_re_s20" / f"Sats20_M100_T7d_cities_{i:02d}.json" for i in range(1, 11)]
+# 도시 요청 파일: AEOS_CITIES=fixed이면 scripts/regen_windows.py로 다시 만든 시간창 (E17)
+CITIES_DIR = "output_re_s20_fixed" if os.environ.get("AEOS_CITIES") == "fixed" else "output_re_s20"
+POOL += [DATA / CITIES_DIR / f"Sats20_M100_T7d_cities_{i:02d}.json" for i in range(1, 11)]
 POOL_SIZE = 3000
 LADDER = {
     "S3": [0, 1, 2],
