@@ -227,10 +227,10 @@ def fig_bounds(plt):
     ref_ub = next(d["ub"] for d in ref if d["k"] == [24, 0])
     t = z["h_time"]
     its = np.arange(1, len(t) + 1)
-    # 위: 상한·가능해 (가장 중요해서 폭 전체), 아래: 위반 수와 가격 분포
-    fig = plt.figure(figsize=(8.4, 8.4))
-    gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1], hspace=0.45, wspace=0.34, left=0.1, right=0.98, top=0.95, bottom=0.12)
-    a = fig.add_subplot(gs[0, :])
+    # 세 칸을 위아래로 쌓아 모두 본문 폭 전체를 쓴다 (나란히 두면 칸이 좁아 제목이 꺾이고 범례가 막대를 가린다)
+    fig = plt.figure(figsize=(8.4, 11.6))
+    gs = fig.add_gridspec(3, 1, height_ratios=[1.25, 0.9, 0.9], hspace=0.5, left=0.1, right=0.98, top=0.965, bottom=0.1)
+    a = fig.add_subplot(gs[0])
     _gap_axis(a, its, z["ub"], z["lb"], ref_ub, fs=11)  # 이번 반복의 L은 이 실행에서 매번 새 상한이라 (차이 최대 0.04%) 상한과 겹친다
     a.set_xlim(0, its[-1] + 1)
     a.set_xlabel("반복", fontsize=11)
@@ -243,7 +243,7 @@ def fig_bounds(plt):
     a.annotate(f"가능해 -{gl:.2f}%", (its[-1], -gl), xytext=(-12, -26), textcoords="offset points",
                ha="right", fontsize=10.5, color=C_LRDP, arrowprops=dict(arrowstyle="-", color=C_LRDP, lw=0.8))
     a.text(its[-1], 0.12, "기준 상한 ", fontsize=9.5, va="bottom", ha="right", color=C_INK)
-    b = fig.add_subplot(gs[1, 0])
+    b = fig.add_subplot(gs[1])
     b.plot(its, z["h_dup"], color=C_ALNS, lw=1.6, label="두 번 이상 찍힌 요청 수")
     b.plot(its, z["h_over"], color=C_GRB, lw=1.6, label="10장을 넘긴 궤도 수")
     b.set_yscale("log")
@@ -251,25 +251,26 @@ def fig_bounds(plt):
     b.set_ylim(15, 700)
     b.yaxis.set_minor_formatter(plt.NullFormatter())
     b.set_xlabel("반복", fontsize=11)
-    b.set_ylabel("DP 해의 위반 수", fontsize=11)
+    b.set_ylabel("DP 해의 위반 수 (개)", fontsize=11)
     b.tick_params(labelsize=10)
     b.legend(fontsize=9.5, loc="center right")
-    b.set_title("(나) 궤도 초과는 빨리 줄고,\n     요청 중복은 남는다", loc="left", fontsize=12)
-    c = fig.add_subplot(gs[1, 1])
+    b.set_xlim(0, its[-1] + 1)
+    b.set_title("(나) 궤도 초과는 빨리 줄고, 요청 중복은 남는다", loc="left", fontsize=12.5)
+    c = fig.add_subplot(gs[2])
     lam = z["lam"]
     pr = z["task_priority"]
     for p_, col in ((10, C_ALNS), (5, C_GREEDY), (1, C_LRDP)):
         v = lam[pr == p_]
         c.hist(v, bins=np.linspace(0, 10.5, 43), alpha=0.6, color=col, label=f"우선순위 {p_}")
-    c.set_xlabel("마지막 반복의 요청 가격 λ", fontsize=11)
-    c.set_ylabel("요청 수", fontsize=11)
+    c.set_xlabel("마지막 반복의 요청 가격 λ (우선순위 점수)", fontsize=11)
+    c.set_ylabel("요청 수 (개)", fontsize=11)
     c.set_yscale("log")
     c.tick_params(labelsize=10)
-    c.legend(fontsize=9.5, loc="upper center")
-    c.set_title("(다) 가격 = 그 요청을\n     찍는 기회비용", loc="left", fontsize=12)
-    fig.text(0.01, 0.035, f"24시간 0시, LR-DP 1스레드 60초 (맥북, 반복 {int(z['iters'])}번). 기준 상한 14,785 (E17).",
+    c.legend(fontsize=10, loc="upper left", bbox_to_anchor=(0.41, 0.98), frameon=False)  # 막대가 낮은 λ 4~6 구간 위쪽
+    c.set_title("(다) 가격 = 그 요청을 찍으려고 포기하는 우선순위 점수 (기회비용)", loc="left", fontsize=12.5)
+    fig.text(0.01, 0.022, f"24h 0시, LR-DP 1스레드 60초 (맥북, 반복 {int(z['iters'])}번). 기준 상한 14,785 (E17).",
              fontsize=9.5, color=C_MUTED)
-    fig.text(0.01, 0.01, "(가)의 세로축은 0 근처를 늘린 로그 눈금.", fontsize=9.5, color=C_MUTED)
+    fig.text(0.01, 0.005, "세로축: (가)는 0 근처를 늘린 로그 눈금, (나)·(다)는 로그 눈금.", fontsize=9.5, color=C_MUTED)
     fig.savefig(OUT / "fig17_bounds.png", dpi=250)
     plt.close(fig)
     print("bounds: final", float(z["final"]), float(z["final_ub"]), "iters", int(z["iters"]),
