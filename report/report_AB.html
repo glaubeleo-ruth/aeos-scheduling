@@ -32,14 +32,14 @@ vertical-align: middle;
 }
 html { background: #ffffff; }
 body {
-max-width: 1040px;
+max-width: 860px;
 margin: 40px auto 80px;
 padding: 0 24px;
 color: var(--ink);
 background: #ffffff;
 font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
-font-size: 16.5px;
-line-height: 1.75;
+font-size: 17px;
+line-height: 1.8;
 word-break: keep-all;
 }
 h1 { font-size: 26px; line-height: 1.35; margin: 0 0 6px; }
@@ -123,7 +123,7 @@ body.toc-open .toc { transform: none; box-shadow: 4px 0 18px rgba(0,0,0,.08); }
 @media (min-width: 1440px) {
 .toc { transform: none; }
 .toc-btn { display: none; }
-body { margin-left: max(340px, calc(50vw - 520px + 150px)); }
+body { margin-left: max(340px, calc(50vw - 430px + 150px)); }
 }
 .anim-bar { display: flex; gap: 8px; align-items: center; justify-content: center; margin: 2px 0 8px; }
 .anim-bar button { padding: 5px 12px; border-radius: 14px; border: 1px solid var(--rule); background: #fff; font: inherit;
@@ -205,17 +205,11 @@ h2 { break-before: page; margin-top: 0; }
 h2.summary, h2.toc-head { break-before: auto; }
 }
 
+table, figure.fig, pre, details { max-width: 100%; }
 @media screen {
-:root { --measure: 740px; }
-body > p, body > ul, body > ol, body > pre, body > blockquote, body > h2, body > h3,
-body > details, body > .nb-output, figure.fig > p.caption, .math.display, header.cover, .hero {
-max-width: var(--measure); margin-left: auto; margin-right: auto;
-}
-p { margin: 14px auto; }
+p { margin: 14px 0; }
 li { margin: 7px 0; }
 li > p { margin: 4px 0; }
-body > table, body > div > table { width: auto; min-width: min(var(--measure), 100%); max-width: 100%; margin-left: auto; margin-right: auto; }
-p.caption { margin-top: 2px; margin-bottom: 34px; }
 }
 </style>
 </head>
