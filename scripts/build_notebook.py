@@ -139,7 +139,7 @@ ab = pd.DataFrame(rows(RES / "E18" / "ablation.jsonl"))
 ab["60초 해"] = [r["60"] for r in ab.best_at]  # 기본값 줄은 300초 실행에서 60초 시점을 읽는다 (보고서와 같음)
 ab["갭 (%)"] = [100 * (E17_REF[i.replace("_s", " ") + "시"] - b) / E17_REF[i.replace("_s", " ") + "시"] for i, b in zip(ab.instance, ab["60초 해"])]
 display(ab.pivot_table(index="config", columns="instance", values="갭 (%)").assign(평균=lambda d: d.mean(axis=1)).sort_values("평균"))'''],
-    "D.1 탐색 과정": [r'''# 작은 인스턴스를 LR-DP (기본값, 1스레드)로 20초 동안 직접 풀고, 반복마다 상한과 가능해를 그린다 (그림 12의 작은 판)
+    "D.1 탐색 과정": [r'''# 작은 인스턴스를 LR-DP (기본값, 1스레드)로 20초 동안 직접 풀고, 반복마다 상한과 가능해를 그린다 (그림 13의 작은 판)
 from aeos.lrdp import solve
 from run_e18 import DEFAULT
 
@@ -263,10 +263,10 @@ NOTEBOOK_TEXT = [
     (" HTML 판은 애니메이션이고, PDF 판에는 시간창 장면을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 마지막 반복을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 하루가 끝난 장면을 싣는다.", ""),
-    ("탐색 과정 그림 (그림 11, 12)만 노트북에서 기록했다", "탐색 과정 그림 (그림 11, 12)만 맥북에서 기록했다"),
-    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 1~3, 11은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
+    ("탐색 과정 그림 (그림 12, 13)만 노트북에서 기록했다", "탐색 과정 그림 (그림 12, 13)만 맥북에서 기록했다"),
+    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 2~4, 12는 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
      "- 이 노트북은 보고서 원문 (`report/report_AB.md`)에서 `python scripts/build_notebook.py`로 만들고, `jupyter nbconvert`로 실행한 뒤 HTML로 바꾼다. "
-     "그림 1~3, 11은 애니메이션이다"),
+     "그림 2~4, 12는 애니메이션이다"),
 ]
 
 def convert(md: str) -> str:
