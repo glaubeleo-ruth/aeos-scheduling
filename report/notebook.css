@@ -1,0 +1,32 @@
+/* 노트북에서 만든 HTML에만 쓰는 스타일 (report.css 위에 더한다): 접힌 코드, 코드 출력, pandas 표 */
+details.nb-code, details.nb-long {
+  margin: 14px 0 6px; border: 1px solid var(--rule); border-radius: 8px; background: #fbfbf9;
+}
+details.nb-code > summary, details.nb-long > summary {
+  cursor: pointer; padding: 7px 12px; font-size: 13.5px; color: var(--muted); list-style: none;
+}
+details.nb-code > summary::-webkit-details-marker, details.nb-long > summary::-webkit-details-marker { display: none; }
+details.nb-code > summary::before, details.nb-long > summary::before { content: "▸ "; color: var(--accent); }
+details[open].nb-code > summary::before, details[open].nb-long > summary::before { content: "▾ "; }
+details.nb-code > summary:hover, details.nb-long > summary:hover { color: var(--accent); }
+details.nb-code pre, details.nb-long pre { margin: 0; border-top: 1px solid var(--rule); border-radius: 0 0 8px 8px; }
+pre {
+  font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55;
+  background: #f6f5f1; padding: 10px 14px; overflow-x: auto; border-radius: 6px;
+}
+pre code { background: none; padding: 0; font-size: inherit; }
+/* 코드 셀의 실행 결과: 본문과 구분되게 왼쪽 선을 긋고, print 출력은 본문 글꼴로 작게 */
+.nb-output { margin: 4px 0 22px; padding: 2px 0 2px 14px; border-left: 3px solid #d9e6f3; }
+.nb-output pre { font-family: inherit; font-size: 13.5px; line-height: 1.6; color: var(--muted); background: none;
+  padding: 4px 0; margin: 4px 0; white-space: pre-wrap; border: none; }
+.nb-output pre code { font-family: inherit; font-size: inherit; background: none; padding: 0; }
+.nb-output img { margin: 10px auto; }
+/* pandas가 만든 표를 보고서 표처럼 */
+.nb-output table.dataframe { border: none; font-size: 13.5px; margin: 8px 0; }
+.nb-output table.dataframe td { text-align: right; font-variant-numeric: tabular-nums; }
+.nb-output table.dataframe th { background: var(--head); }
+.nb-output table.dataframe tbody th { background: none; font-weight: 600; white-space: nowrap; }
+.nb-output div > style + table, .nb-output div { overflow-x: auto; }
+@media print {
+  details.nb-code:not([open]), details.nb-long:not([open]) { display: none; }
+}

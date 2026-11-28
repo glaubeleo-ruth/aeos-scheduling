@@ -5,7 +5,8 @@
 잘라 낸 구간은 metadata.extra.sliced_s에 적는다. 로더는 이 구간 밖을 요청하면 오류를 낸다.
 
 사용: python scripts/slice_data.py --end-h 48 output_s20 output_re_s20
-결과: data/processed/<묶음>/<파일 이름>  (이미 있으면 건너뛴다)
+      python scripts/slice_data.py --start-h 144 --end-h 168 --out data/processed/e20_144_168 output_s20   # E20 확대 진단
+결과: <--out, 기본 data/processed>/<묶음>/<파일 이름>  (이미 있으면 건너뛴다)
 """
 from __future__ import annotations
 
@@ -59,12 +60,14 @@ def main():
     ap.add_argument("bundles", nargs="+")
     ap.add_argument("--start-h", type=float, default=0.0)
     ap.add_argument("--end-h", type=float, required=True)
+    ap.add_argument("--out", type=Path, default=OUT, help="출력 폴더 (기본 data/processed)")
     args = ap.parse_args()
+    out = args.out.resolve()
     for b in args.bundles:
         for src in sorted((RAW / b).glob("*.json")):
-            dst = OUT / b / src.name
+            dst = out / b / src.name
             if dst.exists():
-                print(f"{dst.relative_to(ROOT)}: already sliced", flush=True)
+                print(f"{dst}: already sliced", flush=True)
                 continue
             n_in, n_out = slice_file(src, dst, args.start_h, args.end_h)
             mb = lambda p: p.stat().st_size / 2 ** 20  # noqa: E731

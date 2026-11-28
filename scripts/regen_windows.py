@@ -16,6 +16,13 @@ EOS-Bench의 계산 (utils/visibility.py, Orekit):
 사용 (저장소 루트에서):
     python scripts/regen_windows.py validate                # dist0 파일의 시간창을 다시 만들어 원본과 비교
     python scripts/regen_windows.py regen --end-h 144       # 도시 파일 10개를 data/processed/output_re_s20_fixed/에 쓴다
+
+E20 확대 진단 (144~168시만, 앞뒤 1시간을 더 계산해 구간 경계에서 잘린 시간창을 만들지 않는다):
+    python scripts/regen_windows.py validate --file data/processed/e20_144_168/output_s20/Sats20_M1000_T7d_dist0.json \
+        --start-h 144 --end-h 168 --pad-h 1
+    python scripts/regen_windows.py regen --start-h 144 --end-h 168 --pad-h 1 \
+        --dst data/processed/e20_144_168/output_re_s20_fixed
+--pad-h를 주면 [start-h, end-h] 안에 완전히 들어가는 시간창만 남긴다 (slice_data.py와 같은 규칙). 기본값 (0)은 예전과 같다.
 """
 from __future__ import annotations
 
@@ -123,8 +130,11 @@ def windows_for(track: SatTrack, mats_t: np.ndarray, target_ecef: np.ndarray, up
     return out
 
 
-def setup(end_h: float):
-    seconds = np.arange(0.0, end_h * 3600 + 1, 1.0)
+def setup(end_h: float, start_h: float = 0.0, pad_h: float = 0.0):
+    """1초 간격 시각. 60초 간격 훑기가 전체 계산과 같은 분에 놓이도록 시작을 60초의 배수로 둔다."""
+    lo = max(0.0, (start_h - pad_h) * 3600)
+    assert lo % COARSE == 0
+    seconds = np.arange(lo, (end_h + pad_h) * 3600 + 1, 1.0)
     mats = orbit.eci_to_ecef_matrices(START, seconds)
     return seconds, mats
 
@@ -133,14 +143,19 @@ def iso(s: float) -> str:
     return (START + timedelta(seconds=s)).isoformat()
 
 
+def inside(args, s0: float, s1: float) -> bool:
+    return s0 >= args.start_h * 3600 and s1 <= args.end_h * 3600
+
+
 def cmd_validate(args):
-    path = ROOT / "data" / "processed" / "output_s20" / "Sats20_M1000_T7d_dist0.json"
+    path = args.file or ROOT / "data" / "processed" / "output_s20" / "Sats20_M1000_T7d_dist0.json"
     raw = json.loads(path.read_text())
-    seconds, mats = setup(args.end_h)
+    seconds, mats = setup(args.end_h, args.start_h, args.pad_h)
+    lo, hi = args.start_h * 3600, args.end_h * 3600
     sats = {s["id"]: s for s in raw["satellites"]}
     loc = {m["id"]: m["target_location"] for m in raw["missions"]}
     rng = np.random.default_rng(0)
-    pick = rng.choice(len(raw["observation_windows"]), size=args.pairs, replace=False)
+    pick = rng.choice(len(raw["observation_windows"]), size=min(args.pairs, len(raw["observation_windows"])), replace=False)
     tracks = {}
     n_orig = n_new = n_match = 0
     dstart, dend, dang = [], [], []
@@ -152,10 +167,11 @@ def cmd_validate(args):
         tgt, up = geodetic_to_ecef(loc[ow["mission_id"]]["latitude"], loc[ow["mission_id"]]["longitude"],
                                    loc[ow["mission_id"]].get("altitude_km", 0.0) * 1e3)
         new = windows_for(tracks[sid], mats, tgt, up, seconds)
+        sec = lambda text: (datetime.fromisoformat(text) - START).total_seconds()  # noqa: E731
         orig = [tw for tw in ow["time_windows"]
-                if (datetime.fromisoformat(tw["end_time"]) - START).total_seconds() <= args.end_h * 3600 - 60]
+                if sec(tw["start_time"]) >= lo + 60 * (lo > 0) and sec(tw["end_time"]) <= hi - 60]
         n_orig += len(orig)
-        n_new += len([w for w in new if w[1] <= args.end_h * 3600 - 60])
+        n_new += len([w for w in new if w[0] >= lo + 60 * (lo > 0) and w[1] <= hi - 60])
         for tw in orig:
             s0 = (datetime.fromisoformat(tw["start_time"]) - START).total_seconds()
             s1 = (datetime.fromisoformat(tw["end_time"]) - START).total_seconds()
@@ -180,10 +196,10 @@ def cmd_validate(args):
 
 
 def cmd_regen(args):
-    src = ROOT / "data" / "processed" / "output_re_s20"
-    dst = ROOT / "data" / "processed" / "output_re_s20_fixed"
+    src = args.src
+    dst = args.dst
     dst.mkdir(parents=True, exist_ok=True)
-    seconds, mats = setup(args.end_h)
+    seconds, mats = setup(args.end_h, args.start_h, args.pad_h)
     for path in sorted(src.glob("Sats20_M100_T7d_cities_*.json")):
         raw = json.loads(path.read_text())
         # 원본에서 시간창이 하나도 없는 위성 (DEIMOS-1, DEIMOS-2, GOKTURK-1A, SMOS)은 원본처럼 비워 둔다.
@@ -197,6 +213,8 @@ def cmd_regen(args):
             tgt, up = geodetic_to_ecef(loc["latitude"], loc["longitude"], loc.get("altitude_km", 0.0) * 1e3)
             for sid, tr in tracks.items():
                 ws = windows_for(tr, mats, tgt, up, seconds)
+                if args.pad_h > 0:
+                    ws = [w for w in ws if inside(args, w[0], w[1])]
                 if not ws:
                     continue
                 tws = []
@@ -212,7 +230,7 @@ def cmd_regen(args):
         raw["observation_windows"] = new_ows
         raw["metadata"].setdefault("extra", {})["regenerated"] = (
             "windows recomputed with the stated epoch by scripts/regen_windows.py (EOS-Bench epoch parse fallback fix)")
-        raw["metadata"]["extra"]["sliced_s"] = [0.0, args.end_h * 3600]
+        raw["metadata"]["extra"]["sliced_s"] = [args.start_h * 3600, args.end_h * 3600]
         (dst / path.name).write_text(json.dumps(raw))
         print(f"{path.name}: {n_w} windows")
 
@@ -223,8 +241,14 @@ def main():
     v = sub.add_parser("validate")
     v.add_argument("--end-h", type=float, default=24.0)
     v.add_argument("--pairs", type=int, default=300)
+    v.add_argument("--file", type=Path, help="원본 시간창이 든 분포 파일 (기본 data/processed/output_s20의 dist0)")
     g = sub.add_parser("regen")
     g.add_argument("--end-h", type=float, default=48.0)
+    g.add_argument("--src", type=Path, default=ROOT / "data" / "processed" / "output_re_s20", help="요청·위성을 읽을 도시 파일 폴더")
+    g.add_argument("--dst", type=Path, default=ROOT / "data" / "processed" / "output_re_s20_fixed")
+    for sp in (v, g):
+        sp.add_argument("--start-h", type=float, default=0.0)
+        sp.add_argument("--pad-h", type=float, default=0.0, help="앞뒤로 더 계산할 시간. 주면 [start-h, end-h] 안의 시간창만 남긴다")
     args = ap.parse_args()
     {"validate": cmd_validate, "regen": cmd_regen}[args.cmd](args)
 

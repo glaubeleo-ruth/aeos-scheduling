@@ -50,8 +50,19 @@ class LRDPResult:
     history: dict = field(repr=False, default_factory=dict)
 
 
-def primal(instance: Instance, net, nodes: np.ndarray, index) -> Schedule:
-    """DP가 고른 노드에서 가능해를 만든다. 이익이 큰 촬영부터 넣고, 못 넣으면 같은 시간창의 가장 가까운 시각을 쓴다."""
+def _place(sched: Schedule, task, w, start: float, snap: str) -> None:
+    """snap="nearest"면 같은 시간창에서 start에 가장 가까운 가능 시각에, "exact"면 start 그대로 될 때만 넣는다 (E22)."""
+    ts = sched.feasible_starts(task, w)
+    if not ts.size:
+        return
+    t = float(ts[np.argmin(np.abs(ts - start))])
+    if snap == "nearest" or abs(t - start) <= 0.5:
+        sched.insert(task, w, t)
+
+
+def primal(instance: Instance, net, nodes: np.ndarray, index, *, fill: bool = True, snap: str = "nearest") -> Schedule:
+    """DP가 고른 노드에서 가능해를 만든다. 이익이 큰 촬영부터 넣고, 못 넣으면 같은 시간창의 가장 가까운 시각을 쓴다.
+    fill이면 남은 요청을 탐욕으로 채운다."""
     from .alns import _repair_greedy
 
     sched = Schedule(instance)
@@ -61,15 +72,14 @@ def primal(instance: Instance, net, nodes: np.ndarray, index) -> Schedule:
         task = tasks[int(net.task[v])]
         if task.id in sched.by_task:
             continue
-        w = task.windows[int(net.window[v])]
-        ts = sched.feasible_starts(task, w)
-        if ts.size:
-            sched.insert(task, w, float(ts[np.argmin(np.abs(ts - net.start[v]))]))
-    _repair_greedy(sched, index.candidates(sched, set(index.by_orbit)), None, index)
+        _place(sched, task, task.windows[int(net.window[v])], net.start[v], snap)
+    if fill:
+        _repair_greedy(sched, index.candidates(sched, set(index.by_orbit)), None, index)
     return sched
 
 
-def round_average(instance: Instance, net, xbar: np.ndarray, index, by_profit: bool = False) -> Schedule:
+def round_average(instance: Instance, net, xbar: np.ndarray, index, by_profit: bool = False, *,
+                  fill: bool = True, snap: str = "nearest") -> Schedule:
     """평균 x̄가 큰 노드부터 (by_profit이면 x̄ × 이익이 큰 노드부터, 같으면 이익 큰 것) 넣고 탐욕으로 채운다."""
     from .alns import _repair_greedy
 
@@ -81,11 +91,9 @@ def round_average(instance: Instance, net, xbar: np.ndarray, index, by_profit: b
         task = tasks[int(net.task[v])]
         if task.id in sched.by_task:
             continue
-        w = task.windows[int(net.window[v])]
-        ts = sched.feasible_starts(task, w)
-        if ts.size:
-            sched.insert(task, w, float(ts[np.argmin(np.abs(ts - net.start[v]))]))
-    _repair_greedy(sched, index.candidates(sched, set(index.by_orbit)), None, index)
+        _place(sched, task, task.windows[int(net.window[v])], net.start[v], snap)
+    if fill:
+        _repair_greedy(sched, index.candidates(sched, set(index.by_orbit)), None, index)
     return sched
 
 
@@ -105,6 +113,12 @@ def solve(
     seed: int = 0,
     network=None,
     callback=None,
+    target: str = "best",
+    order: str = "alternate",
+    fill: bool = True,
+    snap: str = "nearest",
+    deflect_rule: str = "fixed",
+    first_theta: float = 1.0,
 ) -> LRDPResult:
     """time_limit 중 (1 - polish_share)는 가격 반복, 나머지는 최선 가능해에서 시작한 ALNS. threads: numba 스레드 수.
 
@@ -112,6 +126,15 @@ def solve(
     average: DP 해 평균의 가중치 α (0이면 평균을 쓰지 않는다). warmup번째 반복부터 가능해를 평균에서 만든다
     (x̄ 순서와 x̄ × 이익 순서를 번갈아).
     callback: 반복마다 callback(it, nodes, xbar, best, L, ub)를 부른다 (탐색 과정 그림용). 기본은 부르지 않는다.
+    target: Polyak 보폭과 종료 조건의 LB (E21). "best"는 1초 시각 최선 가능해의 이익 (기본, 예전과 같음),
+    "grid"는 가능해 후보를 Δt 격자로 옮겨 평가기로 검증한 이익의 최댓값 (시작은 격자로 옮긴 탐욕해),
+    "greedy"는 격자로 옮긴 탐욕해로 고정. 어느 쪽이든 돌려주는 해는 1초 시각 최선 가능해다.
+    order, fill, snap: 가능해 복원의 부분 (E22). order는 평균 반올림의 넣는 순서 ("alternate"는 x̄ 순서와
+    x̄ × 이익 순서를 번갈아, "xbar"·"profit"은 하나만), fill은 끝의 탐욕 채우기, snap은 DP 시각에 못 넣을 때
+    같은 시간창의 가장 가까운 시각으로 옮기기 ("nearest") 또는 건너뛰기 ("exact"). 기본값은 예전과 같다.
+    deflect_rule, first_theta: 보폭 규칙 (E24). deflect_rule "fixed"는 d = g + deflect * d_이전,
+    "cfm"은 Camerini-Fratta-Maffioli 굴절 (β = max(0, -1.5 g·d_이전 / ||d_이전||²), deflect는 쓰지 않음).
+    first_theta는 첫 가격 갱신의 보폭에만 곱한다. 기본값은 예전과 같다.
     기본값 (다듬기 없음, 가능해는 3번에 한 번, deflect 0.5)은 24h S16 60초에서 잠정으로 고른 것이다. 굴절 없이는 상한이
     최적값보다 2% 위에서 멈추고, 0.5로 0.13%까지 내려온다. ALNS 다듬기는 이 칸에서 해를 개선하지 못했다.
     평균 반올림 (average 0.1)은 24h S16 0시·24시 시작에서 60초 해를 0.6~0.9%p 올렸다 (E16). 0.1과 반복 번호 가중 평균은 비슷했다.
@@ -119,6 +142,14 @@ def solve(
     import numba
 
     from .alns import _Index, solve as alns_solve
+    from .mip import snap_start
+
+    if target not in ("best", "grid", "greedy"):
+        raise ValueError(f"target은 best, grid, greedy 중 하나: {target}")
+    if deflect_rule not in ("fixed", "cfm"):
+        raise ValueError(f"deflect_rule은 fixed, cfm 중 하나: {deflect_rule}")
+    if order not in ("alternate", "xbar", "profit") or snap not in ("nearest", "exact"):
+        raise ValueError(f"order는 alternate, xbar, profit, snap은 nearest, exact 중 하나: {order}, {snap}")
 
     t0 = time.time()
     old_threads = numba.get_num_threads()
@@ -132,6 +163,14 @@ def solve(
         lag_end = t0 + (1.0 - polish_share) * time_limit
 
         best = greedy_schedule(instance, "ratio")
+
+        def grid_profit(schedule) -> float:
+            nodes = snap_start(net, schedule.solution())
+            ev = evaluate(instance, Solution([net.observation(int(v)) for v in nodes]))
+            return ev.profit if ev.feasible else -float("inf")
+
+        lb = best.profit if target == "best" else grid_profit(best)
+        n_nonpos = 0  # L - lb <= 0인 반복 수
         n_tasks, n_orb, K = instance.n_tasks, dp.orbit_ids.size, dp.K
         lam = np.zeros(n_tasks)
         mu = np.zeros(n_orb)
@@ -141,12 +180,13 @@ def solve(
         xbar = np.zeros(net.n_nodes)
         n_round = 0
         dp_s = primal_s = 0.0
-        hist = {k: [] for k in ("time", "L", "upper", "lower", "theta", "dup_tasks", "over_orbits")}
+        hist = {k: [] for k in ("time", "L", "upper", "lower", "theta", "dup_tasks", "over_orbits", "target")}
         hist["time"].append(time.time() - t0)
         hist["L"].append(None)
         hist["upper"].append(None)
         hist["lower"].append(best.profit)
         hist["theta"].append(theta)
+        hist["target"].append(lb)
         hist["dup_tasks"].append(None)
         hist["over_orbits"].append(None)
         while time.time() < lag_end:
@@ -169,18 +209,24 @@ def solve(
             if it % primal_every == 0 or it == 1:
                 ta = time.time()
                 if average > 0 and it >= warmup:
-                    cand = round_average(instance, net, xbar, index, by_profit=bool(n_round % 2))
+                    by_profit = bool(n_round % 2) if order == "alternate" else order == "profit"
+                    cand = round_average(instance, net, xbar, index, by_profit=by_profit, fill=fill, snap=snap)
                     n_round += 1
                 else:
-                    cand = primal(instance, net, r.nodes, index)
+                    cand = primal(instance, net, r.nodes, index, fill=fill, snap=snap)
+                if target == "grid":
+                    lb = max(lb, grid_profit(cand))
                 primal_s += time.time() - ta
                 if cand.profit > best.profit + EPS:
                     best = cand
+                if target == "best":
+                    lb = best.profit
             hist["time"].append(time.time() - t0)
             hist["L"].append(L)
             hist["upper"].append(ub)
             hist["lower"].append(best.profit)
             hist["theta"].append(theta)
+            hist["target"].append(lb)
             hist["dup_tasks"].append(int((c_task > 1).sum()))
             hist["over_orbits"].append(int((c_orb > K).sum()))
             if callback is not None:
@@ -189,11 +235,18 @@ def solve(
             g_o = K - c_orb.astype(float)
             g_t[(lam <= 0) & (g_t > 0)] = 0.0  # 가격이 0이고 더 내릴 쪽이면 움직이지 않는다
             g_o[(mu <= 0) & (g_o > 0)] = 0.0
-            if not (g_t.any() or g_o.any()) or ub - best.profit <= EPS:
-                break  # 완화 해가 가능하거나 이미 최적
-            d_t, d_o = g_t + deflect * d_t, g_o + deflect * d_o
+            if L - lb <= EPS:
+                n_nonpos += 1
+            if not (g_t.any() or g_o.any()) or ub - lb <= EPS:
+                break  # 완화 해가 가능하거나 이미 최적 (target이 best가 아니면 목표 기준)
+            if deflect_rule == "fixed":
+                beta = deflect
+            else:
+                dd = float(d_t @ d_t + d_o @ d_o)
+                beta = max(0.0, -1.5 * float(g_t @ d_t + g_o @ d_o) / dd) if dd > 0 else 0.0
+            d_t, d_o = g_t + beta * d_t, g_o + beta * d_o
             norm = float(d_t @ d_t + d_o @ d_o)
-            step = theta * (L - best.profit) / norm
+            step = theta * (first_theta if it == 1 else 1.0) * (L - lb) / norm
             lam = np.maximum(0.0, lam - step * d_t)
             mu = np.maximum(0.0, mu - step * d_o)
     finally:
@@ -210,7 +263,7 @@ def solve(
         for t, b in zip(a.history.get("time", []), a.history.get("best", [])):
             hist["time"].append(off + t)
             hist["lower"].append(max(b, lag_profit))
-            for k in ("L", "upper", "theta", "dup_tasks", "over_orbits"):
+            for k in ("L", "upper", "theta", "dup_tasks", "over_orbits", "target"):
                 hist[k].append(hist[k][-1])
     return LRDPResult(
         solution=sol,
@@ -221,5 +274,8 @@ def solve(
         gap=(ub - prof) / ub if ub not in (0.0, float("inf")) else float("nan"),
         iterations=it,
         runtime=time.time() - t0,
-        history={**hist, "build_s": build_s, "dp_s": dp_s, "primal_s": primal_s, "lam": lam, "mu": mu},
+        history={**hist, "build_s": build_s, "dp_s": dp_s, "primal_s": primal_s, "lam": lam, "mu": mu,
+                 "target_mode": target, "n_nonpos": n_nonpos, "order": order, "fill": fill, "snap": snap, "dt": dt, "n_nodes": int(net.n_nodes),
+                 "deflect_rule": deflect_rule, "first_theta": first_theta,
+                 "stopped_early": bool(ub - lb <= EPS)},
     )

@@ -1,7 +1,7 @@
--- "그림 N." 으로 시작하는 문단을 캡션 문단 (<p class="caption">)으로 바꾸고, "그림 N." 을 굵게 한다.
+-- "그림 N." (또는 "사진 N.")으로 시작하는 문단을 캡션 문단 (<p class="caption">)으로 바꾸고, "그림 N." 을 굵게 한다.
 function Para(el)
   local c = el.content
-  if #c >= 3 and c[1].t == "Str" and c[1].text == "그림" and c[2].t == "Space"
+  if #c >= 3 and c[1].t == "Str" and (c[1].text == "그림" or c[1].text == "사진") and c[2].t == "Space"
       and c[3].t == "Str" and c[3].text:match("^%d+%.$") then
     local inl = {pandoc.Span({c[1], c[2], c[3]}, {class = "label"})}
     for i = 4, #c do inl[#inl + 1] = c[i] end
