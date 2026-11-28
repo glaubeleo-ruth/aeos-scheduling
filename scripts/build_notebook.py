@@ -74,7 +74,7 @@ print(f"요청 {small.n_tasks:,}건, 시간창 {small.n_windows:,}개, 계획 �
 sats = sorted({satellite_of(w) for t in small.tasks for w in t.windows})
 print("위성 번호:", sats)
 
-# 요청 하나의 실제 값 (그림 7과 같은 구성: 우선순위, 촬영 시간, 시간창과 그 안의 자세 각도)
+# 요청 하나의 실제 값 (우선순위, 촬영 시간, 시간창과 그 안의 자세 각도)
 t = max(small.tasks, key=lambda t: len(t.windows))
 w = t.windows[0]
 print(f"\n요청 {t.id}: 우선순위 {t.priority:g}, 촬영 시간 {t.duration:g}초, 시간창 {len(t.windows)}개")
@@ -134,12 +134,12 @@ print(inspect.getsource(path_dp._dp.py_func))''',
 show_source(lrdp._place)
 print()
 show_source(lrdp.round_average)'''],
-    "C.4 파라미터와 종료 조건": [r'''# 파라미터를 하나씩 바꾼 60초 갭 (E18 A, Colab 1스레드). 그림 15와 같은 기록
+    "C.4 파라미터와 종료 조건": [r'''# 파라미터를 하나씩 바꾼 60초 갭 (E18 A, Colab 1스레드). C.4 표와 같은 기록
 ab = pd.DataFrame(rows(RES / "E18" / "ablation.jsonl"))
 ab["60초 해"] = [r["60"] for r in ab.best_at]  # 기본값 줄은 300초 실행에서 60초 시점을 읽는다 (보고서와 같음)
 ab["갭 (%)"] = [100 * (E17_REF[i.replace("_s", " ") + "시"] - b) / E17_REF[i.replace("_s", " ") + "시"] for i, b in zip(ab.instance, ab["60초 해"])]
 display(ab.pivot_table(index="config", columns="instance", values="갭 (%)").assign(평균=lambda d: d.mean(axis=1)).sort_values("평균"))'''],
-    "D.1 탐색 과정": [r'''# 작은 인스턴스를 LR-DP (기본값, 1스레드)로 20초 동안 직접 풀고, 반복마다 상한과 가능해를 그린다 (그림 17의 작은 판)
+    "D.1 탐색 과정": [r'''# 작은 인스턴스를 LR-DP (기본값, 1스레드)로 20초 동안 직접 풀고, 반복마다 상한과 가능해를 그린다 (그림 12의 작은 판)
 from aeos.lrdp import solve
 from run_e18 import DEFAULT
 
@@ -262,10 +262,10 @@ NOTEBOOK_TEXT = [
     ("\nPDF 판에는 마지막 장면을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 시간창 장면을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 마지막 반복을 싣는다.", ""),
-    ("탐색 과정 그림 (그림 16, 17)만 노트북에서 기록했다", "탐색 과정 그림 (그림 16, 17)만 맥북에서 기록했다"),
-    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 2, 4, 16은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
+    ("탐색 과정 그림 (그림 11, 12)만 노트북에서 기록했다", "탐색 과정 그림 (그림 11, 12)만 맥북에서 기록했다"),
+    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 1, 3, 11은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
      "- 이 노트북은 보고서 원문 (`report/report_AB.md`)에서 `python scripts/build_notebook.py`로 만들고, `jupyter nbconvert`로 실행한 뒤 HTML로 바꾼다. "
-     "그림 2, 4, 16은 애니메이션이다"),
+     "그림 1, 3, 11은 애니메이션이다"),
 ]
 
 def convert(md: str) -> str:
