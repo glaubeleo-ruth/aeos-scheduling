@@ -63,13 +63,22 @@ def setup_mpl():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     plt.rcParams.update({
-        "font.family": "AppleGothic", "axes.unicode_minus": False, "font.size": 10,
+        "font.family": "AppleGothic", "axes.unicode_minus": False, "font.size": 10.5,
         "axes.edgecolor": C_MUTED, "axes.labelcolor": C_INK, "xtick.color": C_MUTED, "ytick.color": C_MUTED,
         "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.color": C_GRID,
         "grid.linewidth": 0.6, "axes.axisbelow": True, "figure.facecolor": "white", "savefig.facecolor": "white",
         "legend.frameon": False,
+        # 보고서 그림 기준: 폭 약 8인치로 그려 PDF 본문 폭 (7.3인치)에 거의 그대로 들어가게 하고, 250dpi로 저장한다
+        "savefig.dpi": 250, "axes.titlesize": 12, "axes.labelsize": 11, "xtick.labelsize": 9.5, "ytick.labelsize": 9.5,
+        "legend.fontsize": 9.5, "lines.linewidth": 1.6,
     })
     return plt
+
+
+def margins(fig, left, right, top, bottom, **kw):
+    """여백을 인치로 지정 (그림 크기가 바뀌어도 글자가 잘리지 않게)."""
+    W, H = fig.get_size_inches()
+    fig.subplots_adjust(left=left / W, right=1 - right / W, top=1 - top / H, bottom=bottom / H, **kw)
 
 
 def load_solution(inst):
@@ -146,21 +155,22 @@ def fig_context(plt):
         ("70~80%", "상용 운영사가 밝힌\n촬영 주문 성공률", "위성을 늘린 뒤에도\n주문의 일부는 찍지 못한다", "Vantor, 2025 [7]", "#3f7a52"),
         ("NP-hard", "위성 촬영 일정 문제의 계산 난도", "최근 벤치마크는 위성 1,000대,\n요청 10,000건까지 다룬다", "EOS-Bench, 2026 [10]", "#3f7a52"),
     ]
-    fig = plt.figure(figsize=(12, 6.0))
+    # 2열 × 3행 (행마다 같은 색: 위성 수 / 재난 / 운영·계산). 좌표 단위 0.1인치
+    fig = plt.figure(figsize=(8, 6.45))
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 120)
-    ax.set_ylim(0, 60)
+    ax.set_xlim(0, 80)
+    ax.set_ylim(0, 64.5)
     ax.axis("off")
     for k, (big, label, sub, src, col) in enumerate(cards):
-        r, c = divmod(k, 3)
-        x, y = 1.5 + c * 39.5, 31 - r * 30
-        ax.add_patch(FancyBboxPatch((x, y), 37, 27, boxstyle="round,pad=0,rounding_size=1.2", fc=col, ec="none", alpha=0.07))
-        ax.add_patch(FancyBboxPatch((x, y), 37, 27, boxstyle="round,pad=0,rounding_size=1.2", fc="none", ec=col, lw=1.4))
-        ax.text(x + 2, y + 21.5, big, fontsize=26, color=col, va="center", weight="bold")
-        ax.text(x + 2, y + 14.2, label, fontsize=11, color=C_INK, va="center", linespacing=1.35)
-        ax.text(x + 2, y + 7.0, sub, fontsize=9, color=C_MUTED, va="center", linespacing=1.35)
-        ax.text(x + 2, y + 1.8, src, fontsize=7.5, color=C_MUTED, va="center")
-    fig.savefig(OUT / "fig1_context.png", dpi=170)
+        r, c = divmod(k, 2)
+        x, y = 1 + c * 39.5, 1 + (2 - r) * 21.5
+        ax.add_patch(FancyBboxPatch((x, y), 38, 20, boxstyle="round,pad=0,rounding_size=1.2", fc=col, ec="none", alpha=0.07))
+        ax.add_patch(FancyBboxPatch((x, y), 38, 20, boxstyle="round,pad=0,rounding_size=1.2", fc="none", ec=col, lw=1.5))
+        ax.text(x + 1.8, y + 16.4, big, fontsize=22, color=col, va="center", weight="bold")
+        ax.text(x + 1.8, y + 11.3, label, fontsize=11.5, color=C_INK, va="center", linespacing=1.3)
+        ax.text(x + 1.8, y + 6.0, sub, fontsize=9.5, color=C_MUTED, va="center", linespacing=1.3)
+        ax.text(x + 1.8, y + 1.9, src, fontsize=9, color=C_MUTED, va="center")
+    fig.savefig(OUT / "fig1_context.png", dpi=250)
     plt.close(fig)
     print("context done")
 
@@ -409,29 +419,43 @@ def fig_why_map(plt, inst, sol, sat, seg):
     sx_all, sy_all = to_xy(la_s, lo_s)
     px0, py0 = to_xy(pts[:, 0], pts[:, 1])  # 실제 위치 (km)
     # 가까운 요청끼리 원이 겹치지 않게 표시 위치를 벌린다 (실제 위치에는 작은 점과 가는 선을 남김)
-    MIN_D = 180.0  # km, 그림에서 원 지름 (약 110km)보다 넉넉히
-    px, py = px0.copy(), py0.copy()
-    for _ in range(600):
-        moved = False
-        for i_ in range(len(px)):
-            for j_ in range(i_ + 1, len(px)):
-                dx, dy = px[j_] - px[i_], py[j_] - py[i_]
-                d = np.hypot(dx, dy)
-                if d < MIN_D:
-                    if d < 1e-6:
-                        dx, dy, d = 1.0, 0.0, 1.0
-                    push = (MIN_D - d) / 2 * 0.6
-                    px[i_] -= dx / d * push
-                    py[i_] -= dy / d * push
-                    px[j_] += dx / d * push
-                    py[j_] += dy / d * push
-                    moved = True
-        px += (px0 - px) * 0.02  # 실제 위치 쪽으로 약하게 당긴다
-        py += (py0 - py) * 0.02
-        if not moved:
+    W_in, MAP_L, MAP_W = 8.0, 0.1, 5.55  # 그림 폭, 지도 왼쪽 여백과 폭 (인치)
+    circ = lambda p_: 105 + 11 * p_  # noqa: E731  원 면적 (pt²), 숫자 9pt가 들어가게
+
+    def spread(min_d):
+        px, py = px0.copy(), py0.copy()
+        for _ in range(600):
+            moved = False
+            for i_ in range(len(px)):
+                for j_ in range(i_ + 1, len(px)):
+                    dx, dy = px[j_] - px[i_], py[j_] - py[i_]
+                    d = np.hypot(dx, dy)
+                    if d < min_d:
+                        if d < 1e-6:
+                            dx, dy, d = 1.0, 0.0, 1.0
+                        push = (min_d - d) / 2 * 0.6
+                        px[i_] -= dx / d * push
+                        py[i_] -= dy / d * push
+                        px[j_] += dx / d * push
+                        py[j_] += dy / d * push
+                        moved = True
+            px += (px0 - px) * 0.02  # 실제 위치 쪽으로 약하게 당긴다
+            py += (py0 - py) * 0.02
+            if not moved:
+                break
+        return px, py
+
+    # 최소 간격 (km)은 지도 축척에서 가장 큰 원의 지름보다 넉넉하게 (축척이 간격에 따라 조금 바뀌므로 몇 번 맞춘다)
+    MIN_D = 180.0
+    for _ in range(4):
+        px, py = spread(MIN_D)
+        xmin, xmax = min(px.min(), sx_all[int(round(loc0 + t_lo - secs[0]))]) - 150, max(px.max(), sx_all[int(round(loc0 + t_hi - secs[0]))]) + 150
+        ymin, ymax = min(py.min(), sy_all.min()) - 220, max(py.max(), sy_all.max()) + 220
+        need = 1.2 * np.sqrt(circ(10)) * (xmax - xmin) / (MAP_W * 72)
+        if need <= MIN_D * 1.02:
             break
-    xmin, xmax = min(px.min(), sx_all[int(round(loc0 + t_lo - secs[0]))]) - 150, max(px.max(), sx_all[int(round(loc0 + t_hi - secs[0]))]) + 150
-    ymin, ymax = min(py.min(), sy_all.min()) - 220, max(py.max(), sy_all.max()) + 220
+        MIN_D = need
+    print("why map min_d", round(MIN_D), "km, km/pt", round((xmax - xmin) / (MAP_W * 72), 2))
     # 해안선과 육지 (Natural Earth 50m)를 같은 좌표로
     from shapely.geometry import box as sbox
     region = sbox(lo_s.min() - 25, min(la_s.min(), pts[:, 0].min()) - 15, lo_s.max() + 25, max(la_s.max(), pts[:, 0].max()) + 15)
@@ -446,30 +470,32 @@ def fig_why_map(plt, inst, sol, sat, seg):
             lo_, la_ = np.array(poly.exterior.coords).T
             land_polys.append(np.column_stack(to_xy(la_, lo_)))
     colors = {"먼저 오는 요청부터": C_GREEDY, "가장 중요한 요청부터": C_ALNS, "최적화": C_LRDP}
-    desc = {"먼저 오는 요청부터": "다음에 찍을 수 있는 요청 중\n가장 이른 것을 찍는다", "가장 중요한 요청부터": "다음에 찍을 수 있는 요청 중\n우선순위가 가장 높은 것을 찍는다",
+    desc = {"먼저 오는 요청부터": "다음에 찍을 수 있는 요청 중\n가장 이른 것을 찍는다", "가장 중요한 요청부터": "다음에 찍을 수 있는 요청 중\n우선순위가 가장 높은\n것을 찍는다",
             "최적화": "구간 전체를 보고 우선순위\n합이 가장 큰 순서를 고른다"}
     total = sum(prio_of.values())
     times = list(np.arange(t_lo, t_hi + 0.1, 4.0))
     frames = []
-    W_in = 11.0
-    map_w = 0.72
     aspect = (ymax - ymin) / (xmax - xmin)
-    row_h_in = W_in * map_w * aspect
-    H_in = 3 * row_h_in + 1.7
+    row_h_in = MAP_W * aspect
+    TOP, BOT = 1.3, 0.8  # 위 설명, 아래 맺음 상자 (인치)
+    H_in = TOP + 3 * row_h_in + BOT
+    fy = lambda inch: 1 - inch / H_in  # noqa: E731  위에서 잰 인치 → 그림 좌표
+    GIF_DPI = 160  # GIF 폭 약 1280px. 인쇄용 마지막 장면은 따로 250dpi로 저장
     sat_name = sat_label(inst.meta['satellites'][inst.meta['satellite_index'].index(sat)])
-    for fi, t in enumerate(times + [times[-1]] * 15):
-        fig = plt.figure(figsize=(W_in, H_in), dpi=100)
-        top = 1 - 1.05 / H_in
-        fig.text(0.015, 1 - 0.3 / H_in, f"위성 {sat_name}이 약 {(t_hi - t_lo) / 60:.0f}분 동안 지나가며 요청 {len(tasks)}건 "
-                 f"(우선순위 합 {total}) 가운데 무엇을 찍을까", fontsize=13, color=C_INK, va="center")
-        fig.text(0.015, 1 - 0.55 / H_in, "위성은 왼쪽에서 오른쪽으로 간다. 원 = 요청 (숫자 = 우선순위), 파란 점 = 위성 바로 아래 지점, "
-                 "주황 선 = 방금 찍은 요청, 주황 고리 = 자세를 돌리는 중 (이때는 못 찍음)",
-                 fontsize=8.5, color=C_MUTED, va="center")
-        fig.text(0.015, 1 - 0.78 / H_in, "가까운 요청은 원이 겹치지 않게 벌려 그렸고, 작은 검은 점이 실제 위치다. 한 바퀴에 최대 10장",
-                 fontsize=8.5, color=C_MUTED, va="center")
+    all_t = times + [times[-1]] * 15
+    for fi, t in enumerate(all_t):
+        fig = plt.figure(figsize=(W_in, H_in), dpi=GIF_DPI)
+        x_l = MAP_L / W_in
+        fig.text(x_l, fy(0.25), f"위성 {sat_name}이 약 {(t_hi - t_lo) / 60:.0f}분 동안 지나가며 요청 {len(tasks)}건 "
+                 f"(우선순위 합 {total}) 가운데 무엇을 찍을까", fontsize=12.5, color=C_INK, va="center")
+        fig.text(x_l, fy(0.57), "위성은 왼쪽에서 오른쪽으로 간다. 원 = 요청 (숫자 = 우선순위),", fontsize=9.5, color=C_MUTED, va="center")
+        fig.text(x_l, fy(0.83), "파란 점 = 위성 바로 아래 지점, 주황 선 = 방금 찍은 요청, 주황 고리 = 자세를 돌리는 중 (이때는 못 찍음)",
+                 fontsize=9.5, color=C_MUTED, va="center")
+        fig.text(x_l, fy(1.09), "가까운 요청은 원이 겹치지 않게 벌려 그렸고, 작은 검은 점이 실제 위치다. 한 바퀴에 최대 10장",
+                 fontsize=9.5, color=C_MUTED, va="center")
         for li, (name, shots) in enumerate(info.items()):
-            y0 = top - (li + 1) * row_h_in / H_in
-            ax = fig.add_axes([0.015, y0 + 0.004, map_w, row_h_in / H_in - 0.008])
+            y_top = TOP + li * row_h_in
+            ax = fig.add_axes([x_l, fy(y_top + row_h_in - 0.03), MAP_W / W_in, (row_h_in - 0.06) / H_in])
             ax.set_xlim(xmin, xmax)
             ax.set_ylim(ymin, ymax)
             ax.set_aspect("equal")
@@ -480,16 +506,16 @@ def fig_why_map(plt, inst, sol, sat, seg):
                 sp.set_edgecolor("#b9b8b3")
             for poly in land_polys:
                 ax.fill(poly[:, 0], poly[:, 1], color="#f3f2ec", ec="#9a9a9a", lw=0.5, zorder=1)
-            ax.plot(sx_all, sy_all, color=C_LRDP, lw=0.9, alpha=0.35, zorder=2)
+            ax.plot(sx_all, sy_all, color=C_LRDP, lw=1.0, alpha=0.35, zorder=2)
             done = [x for x in shots if x[0] <= t]
             taken = {x[2] for x in done}
             if len(done) > 1:
                 ax.plot([px[tasks.index(x[2])] for x in done], [py[tasks.index(x[2])] for x in done], color=colors[name],
-                        lw=0.9, alpha=0.5, zorder=3)
+                        lw=1.0, alpha=0.55, zorder=3)
             for k in range(len(tasks)):
                 if np.hypot(px[k] - px0[k], py[k] - py0[k]) > 15:
                     ax.plot([px0[k], px[k]], [py0[k], py[k]], color="#9a9a9a", lw=0.6, zorder=3)
-                ax.scatter([px0[k]], [py0[k]], s=5, color=C_INK, zorder=3)
+                ax.scatter([px0[k]], [py0[k]], s=6, color=C_INK, zorder=3)
             for k, tt in enumerate(tasks):
                 passed = max(net_start[tt]) < t and tt not in taken
                 if tt in taken:
@@ -498,45 +524,58 @@ def fig_why_map(plt, inst, sol, sat, seg):
                     fc, ec, tc = "#e6e5e1", (C_BAD if prio_of[tt] >= 9 else "#bdbcb7"), (C_BAD if prio_of[tt] >= 9 else C_MUTED)
                 else:
                     fc, ec, tc = "white", C_INK, C_INK
-                ax.scatter([px[k]], [py[k]], s=70 + 9 * prio_of[tt], color=fc, edgecolor=ec, lw=1.2, zorder=4)
-                ax.text(px[k], py[k], f"{prio_of[tt]}", fontsize=7.5, ha="center", va="center", color=tc, zorder=5)
+                ax.scatter([px[k]], [py[k]], s=circ(prio_of[tt]), color=fc, edgecolor=ec, lw=1.1, zorder=4)
+                ax.text(px[k], py[k], f"{prio_of[tt]}", fontsize=9, ha="center", va="center", color=tc, zorder=5)
             k_t = int(round(loc0 + min(t, t_hi) - secs[0]))
             sxx, syy = sx_all[k_t], sy_all[k_t]
             for x in [x for x in done if x[0] <= t <= x[1] + 12]:
                 k = tasks.index(x[2])
                 ax.plot([sxx, px0[k]], [syy, py0[k]], color=C_ALNS, lw=2.2, zorder=6)
             if [x for x in done if x[4] and x[4][0] <= t <= x[4][1]]:
-                ax.scatter([sxx], [syy], s=380, facecolor="none", edgecolor=C_ALNS, lw=2.4, zorder=6)
-            ax.scatter([sxx], [syy], s=90, color=C_LRDP, edgecolor="white", lw=1.3, zorder=7)
+                ax.scatter([sxx], [syy], s=340, facecolor="none", edgecolor=C_ALNS, lw=2.4, zorder=6)
+            ax.scatter([sxx], [syy], s=85, color=C_LRDP, edgecolor="white", lw=1.3, zorder=7)
             if li == 2:
                 ax.plot([xmax - 560, xmax - 60], [ymin + 90, ymin + 90], color=C_INK, lw=1.5, zorder=8)
-                ax.text(xmax - 310, ymin + 130, "500km", fontsize=8, ha="center", color=C_INK, zorder=8)
+                ax.text(xmax - 310, ymin + 120, "500km", fontsize=9.5, ha="center", va="bottom", color=C_INK, zorder=8)
             score = sum(x[3] for x in done)
             missed = sum(1 for tt in tasks if prio_of[tt] >= 9 and tt not in taken and max(net_start[tt]) < t)
-            xr = 0.015 + map_w + 0.02
-            yc = y0 + row_h_in / H_in / 2
-            fig.text(xr, yc + 0.075 * 7.2 / H_in * 1.6, name, fontsize=12.5, color=colors[name] if li else C_INK, va="center",
-                     weight="bold")
-            fig.text(xr, yc + 0.03 * 7.2 / H_in * 1.6, desc[name], fontsize=8.5, color=C_MUTED, va="center", linespacing=1.4)
-            fig.text(xr, yc - 0.035 * 7.2 / H_in * 1.6, f"{len(done)}장", fontsize=14, color=C_INK, va="center")
-            fig.text(xr + 0.07, yc - 0.035 * 7.2 / H_in * 1.6, f"{score}점", fontsize=22, color=colors[name], va="center")
-            fig.text(xr, yc - 0.085 * 7.2 / H_in * 1.6, f"놓친 9~10점 {missed}건", fontsize=9, color=C_BAD, va="center")
+            xr = (MAP_L + MAP_W + 0.18) / W_in
+            yc = y_top + row_h_in / 2  # 이 행 가운데 (위에서 잰 인치)
+            fig.text(xr, fy(yc - 0.85), name, fontsize=12.5, color=colors[name] if li else C_INK, va="center", weight="bold")
+            fig.text(xr, fy(yc - 0.42), desc[name], fontsize=9.5, color=C_MUTED, va="center", linespacing=1.35)
+            fig.text(xr, fy(yc + 0.2), f"{len(done)}장", fontsize=14, color=C_INK, va="center")
+            fig.text(xr + 0.62 / W_in, fy(yc + 0.2), f"{score}점", fontsize=22, color=colors[name], va="center")
+            fig.text(xr, fy(yc + 0.6), f"놓친 9~10점 {missed}건", fontsize=9.5, color=C_BAD, va="center")
         utc = T0.timestamp() + loc0 + t
         kst = datetime.fromtimestamp(utc, tz=timezone.utc).astimezone(__import__("datetime").timezone(__import__("datetime").timedelta(hours=9)))
-        fig.text(0.985, 1 - 0.3 / H_in, f"{kst:%m월 %d일 %H:%M:%S} (한국 시각)", fontsize=10, color=C_INK, ha="right", va="center")
+        fig.text(1 - 0.12 / W_in, fy(0.57), f"{kst:%m월 %d일 %H:%M:%S} (한국 시각)", fontsize=10.5, color=C_INK, ha="right", va="center")
         if fi >= len(times):
-            fig.text(0.5, 0.35 / H_in, "같은 위성, 같은 요청, 같은 규칙인데 고르는 방법에 따라 결과가 크게 다르다.\n하나를 찍으면 자세를 돌리는 동안 "
+            fig.text(0.5, (BOT / 2) / H_in, "같은 위성, 같은 요청, 같은 규칙인데 고르는 방법에 따라 결과가 크게 다르다.\n하나를 찍으면 자세를 돌리는 동안 "
                      "다른 요청을 놓치므로, 눈앞의 규칙 하나로 고르면 손해를 본다.", fontsize=10, color=C_INK, ha="center", va="center",
                      linespacing=1.5, bbox=dict(boxstyle="round,pad=0.45", fc="#fff4ec", ec=C_ALNS, lw=1))
+        if fi == len(all_t) - 1:  # 인쇄용 정지 화면 (마지막 장면)
+            fig.savefig(OUT / "fig2_why.png", dpi=250)
         buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=100)
+        fig.savefig(buf, format="png", dpi=GIF_DPI)
         plt.close(fig)
         buf.seek(0)
         frames.append(Image.open(buf).convert("RGB"))
-    frames[-1].save(OUT / "fig2_why.png")
-    pal = [f.quantize(colors=96, method=Image.Quantize.MEDIANCUT) for f in frames]
+    # GIF 용량: 모든 장면에 같은 팔레트 (마지막 장면에 모든 색이 나온다)를 쓰고, 앞 장면과 같은 픽셀은 투명으로 둔다
+    NC = 96
+    ref = frames[-1].quantize(colors=NC, method=Image.Quantize.MEDIANCUT)
+    palette = ref.getpalette()[:3 * NC] + [255, 0, 255]  # 마지막 번호 NC = 투명
+    pal, prev = [], None
+    for f in frames:
+        a_ = np.array(f.quantize(palette=ref, dither=Image.Dither.NONE))
+        b_ = a_.copy()
+        if prev is not None:
+            b_[a_ == prev] = NC
+        prev = a_
+        im = Image.fromarray(b_.astype(np.uint8), "P")
+        im.putpalette(palette)
+        pal.append(im)
     pal[0].save(OUT / "fig2_why.gif", save_all=True, append_images=pal[1:], duration=[160] * (len(pal) - 1) + [2500],
-                loop=0, optimize=True)
+                loop=0, transparency=NC, disposal=1, optimize=False)
     print("why map frames", len(frames), "span", t_lo, t_hi, {k: (len(v), sum(x[3] for x in v)) for k, v in info.items()})
 
 # ---------------------------------------------------------------- A1 네트워크
@@ -559,18 +598,19 @@ def fig_network(plt, inst, sol, sat, seg):
     x0 = seg[0][0]
     m = lambda t: (t - x0)  # noqa: E731  구간 첫 촬영 기준 초
 
-    fig, ax = plt.subplots(figsize=(11, 0.32 * len(tasks_here) + 2.2))
+    H = 0.235 * len(tasks_here) + 2.45
+    fig, ax = plt.subplots(figsize=(8, H))
     ax.grid(axis="y", visible=False)
     # 노드 (Δt=10초 격자의 촬영 기회)
     xs = m(net.start[idx])
     ys = [row[t] for t in net.task[idx]]
     is_ch = np.isin(net.task[idx], chosen)
-    ax.scatter(xs[~is_ch], np.array(ys)[~is_ch], s=9, color="#b9b8b3", zorder=2, label="촬영 기회 (노드, Δt=10초)")
-    ax.scatter(xs[is_ch], np.array(ys)[is_ch], s=9, color="#9cc3ef", zorder=2)
+    ax.scatter(xs[~is_ch], np.array(ys)[~is_ch], s=13, color="#b9b8b3", zorder=2, label="촬영 기회 (노드, Δt=10초)")
+    ax.scatter(xs[is_ch], np.array(ys)[is_ch], s=13, color="#9cc3ef", zorder=2)
     # 시간창 막대
     for ti in tasks_here:
         sel = idx[net.task[idx] == ti]
-        ax.plot([m(net.start[sel].min()), m(net.start[sel].max())], [row[ti]] * 2, color="#d9d8d3", lw=5,
+        ax.plot([m(net.start[sel].min()), m(net.start[sel].max())], [row[ti]] * 2, color="#d9d8d3", lw=5.5,
                 solid_capstyle="round", zorder=1)
 
     # 한 노드에서 나가는 가까운 간선 (가능 = 실선, 전환 시간이 모자람 = 붉은 x)
@@ -586,39 +626,40 @@ def fig_network(plt, inst, sol, sat, seg):
         need = transition_time(float(np.abs(net.att_start[v] - np.array(a_end)).sum()), inst.agility)
         ok = u_end + need <= net.start[v] + 1e-6
         if ok:
-            ax.plot([m(u_t), m(net.start[v])], [row[ui], row[net.task[v]]], color="#7fb08f", lw=0.6, alpha=0.7,
+            ax.plot([m(u_t), m(net.start[v])], [row[ui], row[net.task[v]]], color="#7fb08f", lw=0.8, alpha=0.75,
                     zorder=3)
             n_ok += 1
         else:
-            ax.scatter(m(net.start[v]), row[net.task[v]], marker="x", s=22, color=C_BAD, lw=1.0, zorder=4)
+            ax.scatter(m(net.start[v]), row[net.task[v]], marker="x", s=28, color=C_BAD, lw=1.2, zorder=4)
             n_bad += 1
-    ax.plot([], [], color="#7fb08f", lw=1, label=f"간선: 촬영 {k + 1}에서 갈 수 있는 노드 ({n_ok}개, 가까운 것만)")
-    ax.scatter([], [], marker="x", s=22, color=C_BAD, label=f"자세 전환이 늦어 갈 수 없는 노드 ({n_bad}개)")
+    ax.plot([], [], color="#7fb08f", lw=1.2, label=f"간선: 촬영 {k + 1}에서 갈 수 있는 노드 ({n_ok}개, 가까운 것만)")
+    ax.scatter([], [], marker="x", s=28, lw=1.2, color=C_BAD, label=f"자세 전환이 늦어 갈 수 없는 노드 ({n_bad}개)")
 
     # 해의 경로
     px = [m(t) for t, *_ in seg]
     py = [row[tid2i[tid]] for _, _, tid, _ in seg]
-    ax.plot(px, py, color=C_LRDP, lw=2, zorder=5, label="해의 경로 (LR-DP, 1초 격자 시각)")
-    ax.scatter(px, py, s=[30 + 8 * inst.task(tid).priority for _, _, tid, _ in seg], color=C_LRDP,
+    ax.plot(px, py, color=C_LRDP, lw=2.2, zorder=5, label="해의 경로 (LR-DP, 1초 격자 시각)")
+    ax.scatter(px, py, s=[34 + 8 * inst.task(tid).priority for _, _, tid, _ in seg], color=C_LRDP,
                edgecolor="white", lw=1.2, zorder=6)
     for n, (x, y) in enumerate(zip(px, py), 1):
-        ax.annotate(f"{n}", (x, y), xytext=(0, 7), textcoords="offset points", ha="center", fontsize=9,
+        ax.annotate(f"{n}", (x, y), xytext=(0, 7.5), textcoords="offset points", ha="center", fontsize=10,
+                    path_effects=[__import__("matplotlib.patheffects", fromlist=["x"]).withStroke(linewidth=2.5, foreground="white")],
                     weight="bold", color=C_INK, zorder=7)
 
     labels = [f"{task_label(inst.tasks[ti].id)}  (p={inst.tasks[ti].priority:g}, {inst.tasks[ti].duration:g}초)"
               for ti in tasks_here]
-    ax.set_yticks(range(len(tasks_here)), labels, fontsize=8)
+    ax.set_yticks(range(len(tasks_here)), labels)
     ax.invert_yaxis()
     ax.set_xlabel("시각 (구간의 첫 촬영 기준, 초)")
     sat_name = inst.meta["satellites"][inst.meta["satellite_index"].index(sat)]
     orbit = seg[0][3] % ORBIT_OFFSET
-    ax.set_title(f"촬영 기회 네트워크: 위성 {sat_label(sat_name)}, 궤도 {orbit}의 {m(t_hi) - m(t_lo):.0f}초 구간 "
-                 f"(요청 {len(tasks_here)}건, 노드 {len(idx)}개)", loc="left", fontsize=12)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=2, fontsize=9)
-    fig.text(0.01, 0.005, "자료: EOS-Bench output_s20·output_re_s20 (도시 시간창 재계산), 24시간 0시 인스턴스. 행 = 요청, 회색 막대 = 시간창, "
-             "점 = Δt=10초 촬영 시작 후보. 원 크기 = 우선순위.", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.02, 1, 1))
-    fig.savefig(OUT / "fig10_network.png", dpi=170)
+    fig.text(0.012, 1 - 0.22 / H, f"촬영 기회 네트워크: 위성 {sat_label(sat_name)}, 궤도 {orbit}의 {m(t_hi) - m(t_lo):.0f}초 구간 "
+             f"(요청 {len(tasks_here)}건, 노드 {len(idx)}개)", fontsize=12, color=C_INK, va="center")
+    fig.legend(loc="lower center", bbox_to_anchor=(0.5, 0.42 / H), ncol=2, columnspacing=1.2, handlelength=1.6)
+    fig.text(0.012, 0.01, "자료: EOS-Bench output_s20·output_re_s20 (도시 시간창 재계산), 24시간 0시 인스턴스.\n행 = 요청, 회색 막대 = 시간창, "
+             "점 = Δt=10초 촬영 시작 후보. 원 크기 = 우선순위.", fontsize=9, color=C_MUTED, linespacing=1.45)
+    margins(fig, 2.2, 0.12, 0.42, 1.75)
+    fig.savefig(OUT / "fig10_network.png", dpi=250)
     plt.close(fig)
     print("a1", sat_name, "orbit", orbit, "rows", len(tasks_here), "nodes", len(idx), "ok", n_ok, "bad", n_bad)
 
@@ -636,34 +677,36 @@ def fig_timeline(plt, inst, sol, shots):
             and 4 <= len({satellite_of(w) for w in t.windows}) <= 6]
     ex = max(cand, key=lambda t: len(t.windows))
 
-    fig = plt.figure(figsize=(12, 8.4))
-    gs = fig.add_gridspec(2, 2, height_ratios=[3.3, 1], hspace=0.42, wspace=0.25, left=0.15, right=0.98, top=0.9,
-                          bottom=0.08)
-    ax = fig.add_subplot(gs[0, :])
+    W, H = 8, 8.6
+    # 위: 위성 16대 (위성 이름 눈금 때문에 왼쪽 여백이 넓다), 아래: 두 분포 (여백을 따로 잡아 폭을 넓힌다)
+    fig = plt.figure(figsize=(W, H))
+    gt = fig.add_gridspec(1, 1, left=1.62 / W, right=1 - 0.12 / W, top=1 - 0.95 / H, bottom=3.55 / H)
+    gb = fig.add_gridspec(1, 2, left=0.72 / W, right=1 - 0.12 / W, top=1 - 6.1 / H, bottom=0.88 / H, wspace=0.3)
+    ax = fig.add_subplot(gt[0, 0])
     ax.grid(axis="y", visible=False)
     for r, s in enumerate(sats):
         lst = shots.get(s, [])
         ts = np.array([lt for _, lt, _, _ in lst]) / 3600
-        ax.scatter(ts, np.full(len(ts), r), marker="|", s=40, color=C_LRDP, lw=0.8, alpha=0.55)
+        ax.scatter(ts, np.full(len(ts), r), marker="|", s=45, color=C_LRDP, lw=0.9, alpha=0.55)
         # 궤도 경계 (그 위성의 시간창이 속한 궤도의 첫 시간창 시각)
     for w in ex.windows:
         r = sats.index(satellite_of(w))
         a, b = local_time(w, w.start) / 3600, local_time(w, w.end) / 3600
-        ax.plot([a, b], [r, r], color=C_ALNS, lw=9, solid_capstyle="butt", zorder=4)
+        ax.plot([a, b], [r, r], color=C_ALNS, lw=8, solid_capstyle="butt", zorder=4)
     o = chosen_w[ex.id]
     w = ex.windows[o.window]
-    ax.scatter([local_time(w, o.start) / 3600], [sats.index(satellite_of(w)) - 0.42], s=110, marker="v", color=C_INK,
+    ax.scatter([local_time(w, o.start) / 3600], [sats.index(satellite_of(w)) - 0.5], s=90, marker="v", color=C_INK,
                zorder=5)
     ax.set_yticks(range(len(sats)), [f"{sat_label(names[i])} ({len(shots.get(s, []))})"
-                                     for i, s in enumerate(sats)], fontsize=8)
+                                     for i, s in enumerate(sats)])
     ax.invert_yaxis()
-    ax.set_title(f"위성 16대의 하루 경로: 촬영 {len(sol.observations):,}장 (세로 눈금 = 촬영 하나, 괄호 = 위성별 장수)",
-                 loc="left", fontsize=12, pad=28)
+    fig.text(0.012, 1 - 0.22 / H, f"위성 16대의 하루 경로: 촬영 {len(sol.observations):,}장 (세로 눈금 = 촬영 하나, 괄호 = 위성별 장수)",
+             fontsize=12, color=C_INK, va="center")
     n_ex = len({satellite_of(w2) for w2 in ex.windows})
     ax.plot([], [], color=C_ALNS, lw=7, label=f"요청 '{task_label(ex.id)}' (p={ex.priority:g})의 시간창 {len(ex.windows)}개 "
             f"(위성 {n_ex}대)")
-    ax.scatter([], [], s=110, marker="v", color=C_INK, label="실제로 찍은 곳 (한 번만)")
-    ax.legend(loc="lower right", fontsize=9, bbox_to_anchor=(1, 1.0), ncol=2)
+    ax.scatter([], [], s=90, marker="v", color=C_INK, label="실제로 찍은 곳 (한 번만)")
+    fig.legend(loc="center left", bbox_to_anchor=(0.012, 1 - 0.6 / H), ncol=2, columnspacing=1.5)
 
     # 아래: 궤도마다 찍은 장수 분포 (한도 10)
     per_orbit: dict[int, int] = {}
@@ -672,31 +715,31 @@ def fig_timeline(plt, inst, sol, shots):
         per_orbit[orb] = per_orbit.get(orb, 0) + 1
     orbits = {w2.orbit for t in inst.tasks for w2 in t.windows}
     counts = np.array([per_orbit.get(k, 0) for k in orbits])
-    axc = fig.add_subplot(gs[1, 1])
+    axc = fig.add_subplot(gb[0, 1])
     vals, freq = np.unique(counts, return_counts=True)
     axc.bar(vals, freq, color=C_LRDP, width=0.8)
     axc.set_xticks(range(0, 11))
-    axc.set_xlabel("궤도 한 바퀴에서 찍은 장수 (한도 10)", fontsize=9)
-    axc.set_ylabel("궤도 수", fontsize=9)
-    axc.set_title(f"궤도 {len(orbits)}개 중 {int((counts == 10).sum())}개가 한도에 닿음", loc="left", fontsize=10)
+    axc.set_xlabel("궤도 한 바퀴에서 찍은 장수 (한도 10)")
+    axc.set_ylabel("궤도 수")
+    axc.set_title(f"궤도 {len(orbits)}개 중 {int((counts == 10).sum())}개가\n한도에 닿음", loc="left", fontsize=11.5)
     for a_ in (axc,):
         a_.grid(axis="x", visible=False)
     # 아래 왼쪽: 요청 하나를 볼 수 있는 위성 수
-    axs = fig.add_subplot(gs[1, 0])
+    axs = fig.add_subplot(gb[0, 0])
     nsat = np.array([len({satellite_of(w2) for w2 in t.windows}) for t in inst.tasks])
     v2, f2 = np.unique(nsat, return_counts=True)
     axs.bar(v2, f2, color=C_ALNS, width=0.8)
-    axs.set_xlabel("요청 하나를 볼 수 있는 위성 수", fontsize=9)
-    axs.set_ylabel("요청 수", fontsize=9)
-    axs.set_title(f"요청의 {100 * (nsat >= 2).mean():.0f}%가 위성 2대 이상에서 보인다 (중앙값 {np.median(nsat):.0f}대)",
-                  loc="left", fontsize=10)
+    axs.set_xlabel("요청 하나를 볼 수 있는 위성 수")
+    axs.set_ylabel("요청 수")
+    axs.set_title(f"요청의 {100 * (nsat >= 2).mean():.0f}%가 위성 2대 이상에서 보인다\n(중앙값 {np.median(nsat):.0f}대)",
+                  loc="left", fontsize=11.5)
     axs.grid(axis="x", visible=False)
     ax.set_xlabel("시각 (계획 시작 후 시간)")
     ax.set_xticks(range(0, 25, 3))
     print("a2 sats per task", dict(zip(v2.tolist(), f2.tolist())))
-    fig.text(0.01, 0.01, "자료: EOS-Bench, 24시간 0시 인스턴스 (요청 2,773건). 해: LR-DP 60초 (맥북 8스레드).", fontsize=8,
+    fig.text(0.012, 0.012, f"자료: EOS-Bench, 24시간 0시 인스턴스 (요청 {len(inst.tasks):,}건). 해: LR-DP 60초 (맥북 8스레드).", fontsize=9,
              color=C_MUTED)
-    fig.savefig(OUT / "fig11_timeline.png", dpi=170)
+    fig.savefig(OUT / "fig11_timeline.png", dpi=250)
     plt.close(fig)
     print("a2 example", ex.id, len(ex.windows), "full orbits", int((counts == 10).sum()), len(orbits))
 
@@ -710,24 +753,24 @@ def fig_map(plt, inst, sol, sat, seg, shots):
 
     xy = coords()
     chosen = {o.task_id for o in sol.observations}
-    fig = plt.figure(figsize=(12, 6.6))
-    ax = fig.add_axes([0.01, 0.09, 0.98, 0.84], projection=ccrs.PlateCarree())
+    fig = plt.figure(figsize=(8, 5.25))
+    ax = fig.add_axes([0.01, 0.92 / 5.25, 0.98, 3.95 / 5.25], projection=ccrs.PlateCarree())
     ax.set_global()
     ax.add_feature(cfeature.LAND, facecolor="#f1f1ee")
     ax.add_feature(cfeature.OCEAN, facecolor="#eef2f6")
-    ax.add_feature(cfeature.COASTLINE, linewidth=0.4, edgecolor="#9a9a9a")
+    ax.add_feature(cfeature.COASTLINE, linewidth=0.45, edgecolor="#9a9a9a")
     miss = np.array([xy[t.id] for t in inst.tasks if t.id not in chosen])
     got = [t for t in inst.tasks if t.id in chosen]
     pts = np.array([xy[t.id] for t in got])
     ax.scatter(miss[:, 1], miss[:, 0], s=7, marker="x", color="#9a9a9a", lw=0.6, transform=ccrs.PlateCarree(),
                label=f"못 찍은 요청 ({len(miss):,})")
-    ax.scatter(pts[:, 1], pts[:, 0], s=[3 + 1.6 * t.priority for t in got], color=C_LRDP, alpha=0.75, lw=0,
+    ax.scatter(pts[:, 1], pts[:, 0], s=[2.5 + 1.4 * t.priority for t in got], color=C_LRDP, alpha=0.75, lw=0,
                transform=ccrs.PlateCarree(), label=f"찍은 요청 ({len(got):,}, 크기 = 우선순위)")
-    ax.legend(loc="lower left", fontsize=9, framealpha=0.9, frameon=True)
+    fig.legend(loc="center", bbox_to_anchor=(0.5, 0.7 / 5.25), ncol=2, markerscale=1.6, columnspacing=2.5)
     ax.set_title(f"요청 {inst.n_tasks:,}건의 위치와 하루 동안 찍은 요청 (위성 16대)", loc="left", fontsize=12)
-    fig.text(0.01, 0.03, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건, 시간창 재계산), 24시간 0시. "
-             "해: LR-DP 60초 (맥북 8스레드).", fontsize=8, color=C_MUTED)
-    fig.savefig(OUT / "fig3_map.png", dpi=170)
+    fig.text(0.012, 0.012, "자료: EOS-Bench output_s20 (분포 요청 2,000건) + output_re_s20 (도시 요청 1,000건, 시간창 재계산),\n"
+             "24시간 0시. 해: LR-DP 60초 (맥북 8스레드).", fontsize=9, color=C_MUTED, linespacing=1.45)
+    fig.savefig(OUT / "fig3_map.png", dpi=250)
     plt.close(fig)
     print("a3", len(got), len(miss))
 
@@ -738,10 +781,15 @@ def sat_label(name: str) -> str:
     return name.rsplit("_", 1)[0].replace("_", "-")
 
 
+# 데이터 파일에서 로마자 발음 기호가 "?"로 깨진 도시 이름 (그림에 나오는 한반도 도시만 고친다)
+_NAME_FIX = {"Hamh?ng": "Hamhung", "Sin?iju": "Sinuiju", "Sariw?n-si": "Sariwon-si"}
+
+
 def task_label(tid) -> str:
     """'dist0:M0517' → '분포0 M0517', 'cities_03:Seoul' → '도시 Seoul'."""
     tag, name = str(tid).split(":", 1)
     tag = {"dist0": "분포0", "dist1": "분포1"}.get(tag, "도시")
+    name = _NAME_FIX.get(name, name)
     name = name if len(name) <= 12 else name[:11] + "…"
     return f"{tag} {name}"
 
@@ -789,42 +837,46 @@ def fig_attitude(plt, inst, sol):
               + ("   <== shot at +%.0fs" % (shot.start - w.start) if shot and shot.window == w.index else ""))
     w = t.windows[shot.window] if shot else max(t.windows, key=lambda w_: w_.end - w_.start)
 
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.4), width_ratios=[1.15, 1])
+    fig, (a, b) = plt.subplots(1, 2, figsize=(8, 4.5), width_ratios=[1.12, 1])
     tt = np.arange(w.start, w.end + 0.5, 1.0)
     att = np.array([w.attitude(x) for x in tt])
     x = tt - w.start
     for k, (lab, c) in enumerate((("roll", C_LRDP), ("pitch", C_ALNS), ("yaw", C_GREEDY))):
-        a.plot(x, att[:, k], color=c, lw=2, label=lab)
-    for xx, txt in ((0, "일찍 찍으면"), (x[-1] - t.duration, "늦게 찍으면")):
+        a.plot(x, att[:, k], color=c, lw=2.2, label=lab)
+    # 두 설명은 roll 곡선과 yaw 곡선 사이의 빈 곳에, 위아래로 엇갈리게 둔다 (폭이 좁아 같은 높이면 겹침)
+    for xx, txt, yy in ((0, "일찍 찍으면", 17), (x[-1] - t.duration, "늦게 찍으면", -5)):
         at = w.attitude(w.start + xx)
-        a.axvline(xx, color=C_MUTED, lw=1, ls="--")
-        a.text(xx + (2 if xx == 0 else -2), 46, f"{txt}\nroll {at[0]:.0f}, pitch {at[1]:.0f}, yaw {at[2]:.0f} (도)",
-               fontsize=8, color=C_INK, ha="left" if xx == 0 else "right", va="top")
-    a.set_ylim(-50, 50)
+        a.axvline(xx, color=C_MUTED, lw=1.1, ls="--")
+        a.text(xx + (2 if xx == 0 else -2), yy, f"{txt}\nroll {at[0]:.0f}, pitch {at[1]:.0f}, yaw {at[2]:.0f} (도)",
+               fontsize=9, color=C_INK, ha="left" if xx == 0 else "right", va="top", linespacing=1.3,
+               bbox=dict(boxstyle="square,pad=0.1", fc="white", ec="none", alpha=0.85))
+    a.set_ylim(-64, 52)
     a.axhline(0, color=C_MUTED, lw=0.6)
     a.set_xlabel("시간창 시작 후 (초)")
     a.set_ylabel("목표를 보기 위한 자세 (도)")
     sat = sat_label(names[idx.index(satellite_of(w))])
-    a.set_title(f"서울을 {sat}에서 볼 때: 찍는 시각에 따라 자세가 다르다", loc="left", fontsize=11)
-    a.legend(fontsize=8, loc="lower left")
+    a.set_title(f"서울을 {sat}에서 볼 때:\n찍는 시각에 따라 자세가 다르다", loc="left", fontsize=11.5)
+    a.legend(loc="lower center", ncol=3, handlelength=1.4, columnspacing=1.2, borderaxespad=0.2)
 
     dg = np.linspace(0, 150, 601)
-    b.plot(dg, [transition_time(v, inst.agility) for v in dg], color=C_LRDP, lw=2)
+    b.plot(dg, [transition_time(v, inst.agility) for v in dg], color=C_LRDP, lw=2.2)
     for v, lab in ((8, "작은 기동"), (60, "왼쪽 30° → 오른쪽 30°"), (120, "큰 기동")):
         tv = transition_time(v, inst.agility)
-        b.scatter([v], [tv], s=36, color=C_INK, zorder=4)
-        b.annotate(f"{lab}\n{v}° → {tv:.0f}초", (v, tv), xytext=(6, -22 if v != 8 else 8), textcoords="offset points",
-                   fontsize=8, color=C_INK)
+        b.scatter([v], [tv], s=40, color=C_INK, zorder=4)
+        # 곡선이 오른쪽 위로 올라가므로 설명은 곡선의 왼쪽 위나 오른쪽 아래에 둔다
+        dx, dy, ha, va = {8: (9, -3, "left", "top"), 60: (7, -5, "left", "top"), 120: (-8, 4, "right", "bottom")}[v]
+        b.annotate(f"{lab}\n{v}° → {tv:.0f}초", (v, tv), xytext=(dx, dy), textcoords="offset points",
+                   fontsize=9, color=C_INK, ha=ha, va=va, linespacing=1.3)
     for e in (10, 30, 60, 90):
         b.axvline(e, color=C_GRID, lw=1)
-    b.set_xlabel("자세 변화량 Δg = |Δroll| + |Δpitch| + |Δyaw| (도)")
+    b.set_xlabel("자세 변화량\nΔg = |Δroll| + |Δpitch| + |Δyaw| (도)")
     b.set_ylabel("자세 전환 시간 (초)")
-    b.set_title("자세를 많이 바꿀수록 다음 촬영까지 오래 기다린다", loc="left", fontsize=11)
+    b.set_title("자세를 많이 바꿀수록\n다음 촬영까지 오래 기다린다", loc="left", fontsize=11.5)
     b.set_ylim(0, 75)
-    fig.text(0.01, 0.01, f"자료: EOS-Bench 시간창의 1초 간격 자세 각도 (요청 '서울', 24시간 0시 인스턴스), 전환 시간 식은 EOS-Bench의 "
-             f"Standard-Agility 모델.", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.04, 1, 1))
-    fig.savefig(OUT / "fig5_attitude.png", dpi=170)
+    fig.text(0.01, 0.012, f"자료: EOS-Bench 시간창의 1초 간격 자세 각도 (요청 '서울', 24시간 0시 인스턴스),\n전환 시간 식은 EOS-Bench의 "
+             f"Standard-Agility 모델.", fontsize=9, color=C_MUTED, linespacing=1.45)
+    margins(fig, 0.62, 0.12, 0.6, 1.25, wspace=0.3)
+    fig.savefig(OUT / "fig5_attitude.png", dpi=250)
     plt.close(fig)
 
 
@@ -835,7 +887,7 @@ def fig_concept(plt):
     from matplotlib.patches import FancyArrowPatch
 
     C_A, C_B, C_OK = C_LRDP, C_ALNS, "#3f7a52"
-    fig, ax = plt.subplots(figsize=(11.5, 6.4))
+    fig, ax = plt.subplots(figsize=(8, 5.3))
     ax.set_axis_off()
     ax.set_xlim(-1.2, 10.6)
     ax.set_ylim(-1.0, 6.6)
@@ -848,11 +900,11 @@ def fig_concept(plt):
     pos = {}
     for sat, (yb, h, col, rows_) in lanes.items():
         ax.add_patch(plt.Rectangle((-1.1, yb), 11.6, h, color=col, alpha=0.06, lw=0))
-        ax.text(-1.0, yb + h - 0.08, f"위성 {sat}", fontsize=12, color=col, va="top")
+        ax.text(-1.0, yb + h - 0.08, f"위성 {sat}", fontsize=12.5, color=col, va="top")
         for name, y, ts in rows_:
-            ax.plot([ts[0] - 0.15, ts[-1] + 0.15], [y, y], color="#d9d8d3", lw=9, solid_capstyle="round", zorder=1)
+            ax.plot([ts[0] - 0.15, ts[-1] + 0.15], [y, y], color="#d9d8d3", lw=8, solid_capstyle="round", zorder=1)
             star = "★ " if name == "요청 2" else ""
-            ax.text(ts[0] - 0.32, y, star + name, ha="right", va="center", fontsize=9.5, color=C_INK)
+            ax.text(ts[0] - 0.32, y, star + name, ha="right", va="center", fontsize=10, color=C_INK)
             for k, t in enumerate(ts):
                 ax.scatter([t], [y], s=34, color="#b9b8b3", zorder=3)
                 pos[(sat, name, k)] = (t, y)
@@ -861,8 +913,8 @@ def fig_concept(plt):
         pos[(sat, "f")] = (10.0, ymid)
         for key, lab in (("s", "시작"), ("f", "끝")):
             x, y = pos[(sat, key)]
-            ax.scatter([x], [y], s=520, color="white", edgecolor=col, lw=1.6, zorder=4)
-            ax.text(x, y, lab, ha="center", va="center", fontsize=8, color=col, zorder=5)
+            ax.scatter([x], [y], s=620, color="white", edgecolor=col, lw=1.6, zorder=4)
+            ax.text(x, y, lab, ha="center", va="center", fontsize=9, color=col, zorder=5)
 
     def arrow(a, b, color, lw, alpha=1.0, z=2, shrink=7):
         ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=10, color=color, lw=lw,
@@ -871,46 +923,46 @@ def fig_concept(plt):
     # 요청 1 가운데 노드에서 나가는 간선 (가능한 것만 그림)
     u = pos[("A", "요청 1", 1)]
     for key in [("A", "요청 2", 1), ("A", "요청 2", 2), ("A", "요청 3", 0), ("A", "요청 3", 1)]:
-        arrow(u, pos[key], "#9fbfa8", 0.9)
+        arrow(u, pos[key], "#9fbfa8", 1.1)
     # 갈 수 없는 쌍: 요청 1 마지막 노드 → 요청 2 첫 노드
     a, b = pos[("A", "요청 1", 2)], pos[("A", "요청 2", 0)]
-    ax.plot([a[0], b[0]], [a[1], b[1]], color=C_BAD, lw=1.3, ls="--", zorder=2)
+    ax.plot([a[0], b[0]], [a[1], b[1]], color=C_BAD, lw=1.4, ls="--", zorder=2)
     mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-    ax.scatter([mx], [my], marker="x", s=55, color=C_BAD, zorder=5)
-    ax.annotate("간선 없음: 요청 1을 늦게 찍으면\n자세를 바꾸는 사이 요청 2의 시작이 지난다", (mx, my), xytext=(2.6, 6.15),
-                fontsize=8.5, color=C_BAD, va="center", arrowprops=dict(arrowstyle="-", color=C_BAD, lw=0.7))
+    ax.scatter([mx], [my], marker="x", s=60, color=C_BAD, lw=1.6, zorder=5)
+    ax.annotate("간선 없음: 요청 1을 늦게 찍으면\n자세를 바꾸는 사이 요청 2의 시작이 지난다", (mx, my), xytext=(2.9, 6.2),
+                fontsize=9.5, color=C_BAD, va="center", arrowprops=dict(arrowstyle="-", color=C_BAD, lw=0.8))
     v3 = pos[("A", "요청 3", 1)]
-    g = (u[0] + 0.7 * (v3[0] - u[0]), u[1] + 0.7 * (v3[1] - u[1]))
-    ax.annotate("간선: 앞 촬영 끝 + 전환 시간 ≤ 다음 촬영 시작", g, xytext=(-0.3, 2.75), fontsize=8.5, color=C_OK,
-                va="center", arrowprops=dict(arrowstyle="-", color=C_OK, lw=0.7))
+    g = (u[0] + 0.85 * (v3[0] - u[0]), u[1] + 0.85 * (v3[1] - u[1]))
+    ax.annotate("간선: 앞 촬영 끝 + 전환 시간 ≤ 다음 촬영 시작", g, xytext=(-0.3, 2.75), fontsize=9.5, color=C_OK,
+                va="center", arrowprops=dict(arrowstyle="-", color=C_OK, lw=0.8))
 
     # 해의 경로
     pathA = [("A", "s"), ("A", "요청 1", 1), ("A", "요청 3", 2), ("A", "요청 4", 1), ("A", "f")]
     pathB = [("B", "s"), ("B", "요청 5", 1), ("B", "요청 2", 1), ("B", "요청 6", 2), ("B", "f")]
     for path, c in ((pathA, C_A), (pathB, C_B)):
         for a_, b_ in zip(path, path[1:]):
-            arrow(pos[a_], pos[b_], c, 2.4, z=6, shrink=12 if "s" in a_ or "f" in b_ else 7)
+            arrow(pos[a_], pos[b_], c, 2.4, z=6, shrink=13 if "s" in a_ or "f" in b_ else 7)
         for n_ in path[1:-1]:
             ax.scatter(*pos[n_], s=120, color=c, edgecolor="white", lw=1.5, zorder=7)
 
     # 궤도 경계 (위성 A)
     xb = 5.6
-    ax.plot([xb, xb], [2.6, 5.55], color=C_MUTED, lw=1, ls="--")
-    ax.text(xb - 0.12, 5.45, "궤도 k", ha="right", fontsize=8.5, color=C_MUTED)
-    ax.text(xb + 0.12, 5.45, "궤도 k+1", ha="left", fontsize=8.5, color=C_MUTED)
-    ax.text(8.0, 4.6, "궤도마다 최대 10장\n(위성 A의 경로가 궤도 하나에서\n지날 수 있는 노드 수)", fontsize=8.5,
+    ax.plot([xb, xb], [2.6, 5.55], color=C_MUTED, lw=1.1, ls="--")
+    ax.text(xb - 0.12, 5.45, "궤도 k", ha="right", fontsize=9.5, color=C_MUTED)
+    ax.text(xb + 0.12, 5.45, "궤도 k+1", ha="left", fontsize=9.5, color=C_MUTED)
+    ax.text(8.0, 4.6, "궤도마다 최대 10장\n(위성 A의 경로가 궤도 하나에서\n지날 수 있는 노드 수)", fontsize=9.5,
             color=C_MUTED, ha="center", va="center")
     # 두 위성을 묶는 제약
     ax.text(5.0, 2.2, "★ 요청 2는 위성 A, B 모두에서 보이지만 모든 위성을 통틀어 한 번만 찍는다 (여기서는 B가 찍음)",
-            ha="center", va="center", fontsize=9, color=C_INK)
+            ha="center", va="center", fontsize=9.5, color=C_INK)
 
-    ax.annotate("", xy=(10.4, -0.75), xytext=(-0.1, -0.75), arrowprops=dict(arrowstyle="-|>", color=C_MUTED, lw=1))
-    ax.text(10.4, -0.9, "시간", ha="right", va="top", fontsize=9, color=C_MUTED)
-    ax.set_title("촬영 기회 네트워크와 해 (작은 예: 위성 2대, 요청 6건)", loc="left", fontsize=12)
-    fig.text(0.01, 0.01, "회색 막대 = 시간창, 회색 점 = 촬영 시작 후보 (노드), 굵은 선 = 위성마다 고른 경로 (해). "
-             "간선은 같은 위성 안에서, 시간이 앞으로 가는 방향으로만 있다.", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "fig9_concept.png", dpi=170)
+    ax.annotate("", xy=(10.4, -0.75), xytext=(-0.1, -0.75), arrowprops=dict(arrowstyle="-|>", color=C_MUTED, lw=1.1))
+    ax.text(10.4, -0.9, "시간", ha="right", va="top", fontsize=9.5, color=C_MUTED)
+    fig.text(0.012, 1 - 0.22 / 5.3, "촬영 기회 네트워크와 해 (작은 예: 위성 2대, 요청 6건)", fontsize=12, color=C_INK, va="center")
+    fig.text(0.012, 0.012, "회색 막대 = 시간창, 회색 점 = 촬영 시작 후보 (노드), 굵은 선 = 위성마다 고른 경로 (해).\n"
+             "간선은 같은 위성 안에서, 시간이 앞으로 가는 방향으로만 있다.", fontsize=9, color=C_MUTED, linespacing=1.45)
+    margins(fig, 0.05, 0.05, 0.4, 0.5)
+    fig.savefig(OUT / "fig9_concept.png", dpi=250)
     plt.close(fig)
     print("concept done")
 
@@ -923,7 +975,9 @@ def fig_requests(plt, inst):
     du = np.array([t.duration for t in inst.tasks])
     nw = np.array([len(t.windows) for t in inst.tasks])
     city = np.array([not str(t.id).startswith("dist") for t in inst.tasks])
-    fig, axs = plt.subplots(1, 3, figsize=(12, 3.4))
+    fig = plt.figure(figsize=(8, 5.6))
+    gs = fig.add_gridspec(2, 2, hspace=0.62, wspace=0.22)
+    axs = [fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[0, 1]), fig.add_subplot(gs[1, :])]
     for ax, vals, lab in ((axs[0], pr, "우선순위 (이익)"), (axs[1], du, "촬영 시간 (초)")):
         bins = np.arange(vals.min(), vals.max() + 1)
         a = [np.sum((vals == b) & ~city) for b in bins]
@@ -934,20 +988,21 @@ def fig_requests(plt, inst):
         ax.set_xticks(bins)
         ax.grid(axis="x", visible=False)
     axs[0].set_ylabel("요청 수")
+    axs[2].set_ylabel("요청 수")
     for a_ in axs[:2]:
-        a_.set_ylim(0, a_.get_ylim()[1] * 1.22)
-    axs[0].legend(fontsize=8, loc="upper left", ncol=2)
-    axs[0].set_title(f"우선순위: 1~10 고르게 (평균 {pr.mean():.1f})", loc="left", fontsize=10)
-    axs[1].set_title(f"촬영 시간: 5~15초 (평균 {du.mean():.1f}초)", loc="left", fontsize=10)
+        a_.set_ylim(0, a_.get_ylim()[1] * 1.3)
+    axs[0].legend(loc="upper left", ncol=2, handlelength=1.2, columnspacing=1.0)
+    axs[0].set_title(f"우선순위: 1~10 고르게 (평균 {pr.mean():.1f})", loc="left", fontsize=11.5)
+    axs[1].set_title(f"촬영 시간: 5~15초 (평균 {du.mean():.1f}초)", loc="left", fontsize=11.5)
     ax = axs[2]
     ax.hist(nw, bins=np.arange(0, nw.max() + 2) - 0.5, color=C_LRDP)
     ax.set_xlabel("요청 하나의 시간창 수 (위성 16대 합)")
-    ax.set_title(f"시간창: 요청당 평균 {nw.mean():.1f}개", loc="left", fontsize=10)
+    ax.set_title(f"시간창: 요청당 평균 {nw.mean():.1f}개", loc="left", fontsize=11.5)
     ax.grid(axis="x", visible=False)
-    fig.text(0.01, 0.01, f"자료: EOS-Bench, 24시간 0시 인스턴스 (시간창이 있는 요청 {inst.n_tasks:,}건: 분포 {int((~city).sum()):,}, "
-             f"도시 {int(city.sum()):,}).", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.05, 1, 1))
-    fig.savefig(OUT / "fig8_requests.png", dpi=170)
+    fig.text(0.01, 0.012, f"자료: EOS-Bench, 24시간 0시 인스턴스 (시간창이 있는 요청 {inst.n_tasks:,}건: 분포 {int((~city).sum()):,}, "
+             f"도시 {int(city.sum()):,}).", fontsize=9, color=C_MUTED)
+    margins(fig, 0.75, 0.15, 0.35, 0.95, hspace=0.62, wspace=0.25)
+    fig.savefig(OUT / "fig8_requests.png", dpi=250)
     plt.close(fig)
     print("requests: prio mean", pr.mean(), "dur", du.min(), du.max(), du.mean(), "nw", nw.mean(), np.median(nw),
           "city", int(city.sum()), "dist", int((~city).sum()))
@@ -983,31 +1038,32 @@ def fig_scale(plt):
              (48, "S16")]
     order.sort(key=lambda k: cells[k]["nodes"])
 
-    fig, (a, b) = plt.subplots(1, 2, figsize=(13, 4.8), width_ratios=[1.05, 1])
+    # 위: 규모와 Gurobi 1% 도달 시각, 아래: 같은 예산에서의 갭 (폭 8인치에 읽히도록 위아래로)
+    fig, (a, b) = plt.subplots(2, 1, figsize=(8, 7.9), height_ratios=[1, 1])
     nodes = np.array([cells[k]["nodes"] for k in order])
     for k in order:
         x = cells[k]["nodes"]
         y = reach[k]
         lab = f"{k[0]}h {k[1]}"
         if y is None:
-            a.scatter([x], [900], marker="^", s=60, color=C_BAD, zorder=4)
-            a.annotate(f"{lab}\n600초 안에 못 닿음", (x, 900), xytext=(-8, -26), textcoords="offset points",
-                       ha="right", fontsize=8, color=C_INK)
+            a.scatter([x], [900], marker="^", s=70, color=C_BAD, zorder=4)
+            a.annotate(f"{lab}\n600초 안에 못 닿음", (x, 900), xytext=(-9, -24), textcoords="offset points",
+                       ha="right", fontsize=9.5, color=C_INK)
         else:
-            a.scatter([x], [y], s=46, color=C_GRB, edgecolor="white", lw=1.2, zorder=4)
+            a.scatter([x], [y], s=55, color=C_GRB, edgecolor="white", lw=1.2, zorder=4)
             dx, dy = {(48, "S3"): (6, -12), (24, "S7"): (6, 2), (48, "S7"): (6, -12), (12, "S16"): (-6, 6)}.get(
                 k, (6, -3))
-            a.annotate(lab, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=8, color=C_INK,
+            a.annotate(lab, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=9.5, color=C_INK,
                        ha="right" if dx < 0 else "left")
     for T, txt in ((60, "60초 (긴급 재계획)"), (300, "300초 (정규 계획)")):
         a.axhline(T, color=C_MUTED, lw=1, ls="--")
-        a.text(nodes.min() * 0.9, T * 1.06, txt, fontsize=8, color=C_MUTED)
+        a.text(nodes.min() * 0.9, T * 1.06, txt, fontsize=9.5, color=C_MUTED)
     a.set_xscale("log")
     a.set_yscale("log")
     a.set_ylim(20, 1300)
     a.set_xlabel("네트워크 노드 수 (Δt=10초)")
-    a.set_ylabel("Gurobi가 갭 1% 안의 해를 처음 낸 시각 (초)")
-    a.set_title("규모가 커지면 Gurobi의 첫 쓸 만한 해가 늦어진다 (E12)", loc="left", fontsize=11)
+    a.set_ylabel("Gurobi가 갭 1% 안의 해를\n처음 낸 시각 (초)")
+    a.set_title("규모가 커지면 Gurobi의 첫 쓸 만한 해가 늦어진다 (E12)", loc="left", fontsize=12)
 
     xs = np.arange(len(order))
     wdt = 0.2
@@ -1021,20 +1077,22 @@ def fig_scale(plt):
         b.bar(gx + wdt, al, width=wdt * 0.92, color=C_ALNS if T == 300 else "#f5b394", label=f"ALNS {T}초")
         for x, v in zip(gx, g):
             if v is None:
-                b.text(x, 0.12, "해\n없음", ha="center", fontsize=7, color=C_BAD)
-            elif v < 0.05:
-                b.text(x, 0.08, f"{v:g}", ha="center", fontsize=7, color=C_MUTED)
-    b.set_xticks(xs, [f"{k[0]}h\n{k[1]}" for k in order], fontsize=8)
+                b.text(x, 0.12, "해 없음", ha="center", va="bottom", rotation=90, fontsize=9, color=C_BAD)
+            elif v < 0.05:  # 막대 폭이 좁아 두 자 이상은 세로로
+                b.text(x, 0.08, f"{v:g}", ha="center", va="bottom", rotation=90 if len(f"{v:g}") > 1 else 0,
+                       fontsize=9, color=C_MUTED)
+    b.set_xticks(xs, [f"{k[0]}h {k[1]}" for k in order])
     b.set_ylabel("상한 대비 갭 (%)")
-    b.set_title("같은 시간 예산에서 해의 질 (E13, 9칸)", loc="left", fontsize=11)
-    b.legend(fontsize=8, ncol=2, loc="upper left")
+    b.set_title("같은 시간 예산에서 해의 질 (E13, 9칸)", loc="left", fontsize=12)
+    b.set_ylim(0, 11.2)
+    b.legend(ncol=2, loc="upper left")
     b.grid(axis="x", visible=False)
-    fig.text(0.01, 0.01, "자료: experiments/results/E12, E13. 위성 3·7·16대 × 12·24·48시간, 요청 3,000건. "
+    fig.text(0.01, 0.008, "자료: experiments/results/E12, E13. 위성 3·7·16대 × 12·24·48시간, 요청 3,000건.\n"
              "Gurobi 8스레드 (충돌 쌍·클리크 모형, 탐욕 시작해), ALNS 1스레드 시드 3개 평균.\n"
-             "오른쪽 가로축은 노드 수 순서. 48h S16은 Gurobi 상한이 없어 자명한 상한 (우선순위 합 15,675) 대비 갭이다.",
-             fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(OUT / "fig12_scale.png", dpi=170)
+             "아래 가로축은 노드 수 순서. 48h S16은 Gurobi 상한이 없어 자명한 상한 (우선순위 합 15,675) 대비 갭이다.",
+             fontsize=9, color=C_MUTED, linespacing=1.45)
+    margins(fig, 0.95, 0.15, 0.35, 1.08, hspace=0.42)
+    fig.savefig(OUT / "fig12_scale.png", dpi=250)
     plt.close(fig)
     print("b1 done")
 
@@ -1050,46 +1108,47 @@ def fig_curve(plt):
     ub = e17_ub()["24h_s0"]
     gap = lambda v: 100 * (ub - v) / ub  # noqa: E731
     Ts = [10, 30, 60, 120, 300]
-    fig, ax = plt.subplots(figsize=(10, 4.8))
+    fig, ax = plt.subplots(figsize=(8, 4.5))
     grb = next(r for r in rs if r["method"] == "GRB")
     tr = np.array([[t, v] for t, v, _ in grb["trace"]])
     tt = np.concatenate([tr[:, 0], [grb["solve_s"] + grb["model_build_s"] + grb["net_build_s"] + grb["greedy_s"]]])
     vv = np.concatenate([tr[:, 1], [tr[-1, 1]]])
-    ax.step(tt, gap(vv), where="post", color=C_GRB, lw=2, label="Gurobi (8스레드)")
+    ax.step(tt, gap(vv), where="post", color=C_GRB, lw=2.2, label="Gurobi (8스레드)")
     al = [r for r in rs if r["method"].startswith("ALNS")]
     am = [np.mean([r["best_at"][str(T)] for r in al]) for T in Ts]
-    ax.plot(Ts, gap(np.array(am)), color=C_ALNS, lw=2, marker="o", ms=5, label="ALNS (1스레드, 시드 5개 평균)")
+    ax.plot(Ts, gap(np.array(am)), color=C_ALNS, lw=2.2, marker="o", ms=6, label="ALNS (1스레드, 시드 5개 평균)")
     for meth, lab, ls in (("LRDP-1", "LR-DP (1스레드)", "-"), ("LRDP-8", "LR-DP (8스레드)", ":")):
         r = next(x for x in rs if x["method"] == meth)
-        ax.plot(Ts, gap(np.array([r["best_at"][str(T)] for T in Ts])), color=C_LRDP, lw=2, ls=ls, marker="o", ms=5,
+        ax.plot(Ts, gap(np.array([r["best_at"][str(T)] for T in Ts])), color=C_LRDP, lw=2.2, ls=ls, marker="o", ms=6,
                 label=lab)
     g = next(r for r in rs if r["method"] == "greedy")
-    ax.axhline(gap(g["best"]), color=C_GREEDY, lw=1.2, ls="--")
-    ax.text(1250, gap(g["best"]) + 0.12, f"탐욕 {gap(g['best']):.1f}%", fontsize=8, color=C_MUTED, ha="right")
+    ax.axhline(gap(g["best"]), color=C_GREEDY, lw=1.3, ls="--")
+    ax.text(420, gap(g["best"]) + 0.15, f"탐욕 {gap(g['best']):.1f}%", fontsize=9.5, color=C_MUTED, ha="left")
     b0 = grb["net_build_s"] + grb["greedy_s"]
     b1 = b0 + grb["model_build_s"]
     b2 = b1 + grb["presolve_s"]
     ymax = max(7.2, gap(tr[0, 1]) + 0.8)
     for x0, x1, txt in ((b0, b1, "모형 구성"), (b1, b2, "Gurobi 전처리")):
         ax.axvspan(x0, x1, color="#8a8985", alpha=0.07 if txt == "모형 구성" else 0.12, lw=0)
-        ax.text(np.sqrt(x0 * x1), ymax - 0.5, txt, ha="center", fontsize=8, color=C_MUTED)
+        ax.text(np.sqrt(x0 * x1), ymax - 0.45, txt, ha="center", fontsize=9.5, color=C_MUTED)
     for T in (60, 300):
-        ax.axvline(T, color=C_MUTED, lw=1, ls="--")
-        ax.text(T * 1.03, 0.25, f"{T}초", fontsize=8, color=C_MUTED)
+        ax.axvline(T, color=C_MUTED, lw=1.1, ls="--")
+        ax.text(T * 1.04, 3.55, f"{T}초", fontsize=9.5, color=C_MUTED, va="center")
     ax.set_xscale("log")
     ax.set_xlim(8, 1400)
     ax.set_ylim(-0.1, ymax)
     ax.set_xlabel("벽시계 시간 (초, 네트워크·모형 구성 포함)")
     ax.set_ylabel("상한 대비 갭 (%)")
-    ax.set_title(f"24시간 0시 인스턴스: 시간에 따른 최선해 (기준 상한 {ub:,.0f})", loc="left", fontsize=11)
-    ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(0.0, 0.85))
+    fig.text(0.55 / 8, 1 - 0.22 / 4.5, f"24시간 0시 인스턴스: 시간에 따른 최선해 (기준 상한 {ub:,.0f})", fontsize=12,
+             color=C_INK, va="center")
+    ax.legend(loc="upper left", bbox_to_anchor=(0.0, 0.87))
     t1 = next(t for t, v, _ in grb["trace"] if (ub - v) / ub <= 0.01)
-    ax.annotate(f"뿌리 노드에서 좋은 해가 나옴\n({t1:.0f}초)", (t1, 0.6), xytext=(-12, 30), textcoords="offset points",
-                ha="right", fontsize=8, color=C_INK, arrowprops=dict(arrowstyle="-", color=C_MUTED, lw=0.8))
-    fig.text(0.01, 0.01, f"자료: experiments/results/E17 (Colab CPU 8코어). Gurobi는 {tr[0, 0]:.0f}초에 탐욕 시작해 "
-             f"({gap(tr[0, 1]):.1f}%)를 받고, {t1:.0f}초에 갭 1% 안으로 들어간다.", fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "_curve.png", dpi=170)
+    ax.annotate(f"뿌리 노드에서\n좋은 해가 나옴\n({t1:.0f}초)", (t1, 0.6), xytext=(-12, 22), textcoords="offset points",
+                ha="right", fontsize=9.5, color=C_INK, arrowprops=dict(arrowstyle="-", color=C_MUTED, lw=0.9))
+    fig.text(0.01, 0.012, f"자료: experiments/results/E17 (Colab CPU 8코어). Gurobi는 {tr[0, 0]:.0f}초에 탐욕 시작해 "
+             f"({gap(tr[0, 1]):.1f}%)를 받고, {t1:.0f}초에 갭 1% 안으로 들어간다.", fontsize=9, color=C_MUTED)
+    margins(fig, 0.75, 0.15, 0.45, 0.95)
+    fig.savefig(OUT / "_curve.png", dpi=250)
     plt.close(fig)
     print("b2 done; grb first", tr[0].tolist(), "t1", t1, "greedy gap", gap(g["best"]), "build", b0, b1, b2)
 
@@ -1099,7 +1158,7 @@ def fig_gurobi_time(plt):
     rs = {f"{r['horizon_h']}h_s{r['start_h']}": r for r in rows("E17") if r["method"] == "GRB"}
     keys = [f"{h}h_s{s}" for h, s in [(24, 0), (24, 24), (24, 48), (24, 72), (24, 96), (24, 120), (48, 0), (48, 48), (48, 96)]]
     ubs = e17_ub()
-    fig, ax = plt.subplots(figsize=(10, 4.9))
+    fig, ax = plt.subplots(figsize=(8, 5.2))
     ax.grid(axis="y", visible=False)
     labs = []
     out = []
@@ -1108,8 +1167,8 @@ def fig_gurobi_time(plt):
         h, s0 = k.split("_s")
         if r is None or r.get("status") == "crashed":
             ax.barh(i, 1250, left=0, color="#f6e3e3", height=0.62, edgecolor="white", lw=1)
-            ax.text(20, i, "모형을 만든 뒤 첫 LP를 푸는 중 메모리 (50GB) 초과로 프로세스가 죽음 (세 번 모두)", va="center",
-                    fontsize=8, color=C_BAD)
+            ax.text(15, i, "모형을 만든 뒤 첫 LP를 푸는 중 메모리 (50GB) 초과로 프로세스가 죽음 (세 번 모두)", va="center",
+                    fontsize=9, color=C_BAD, zorder=4, bbox=dict(boxstyle="square,pad=0.15", fc="#f6e3e3", ec="none"))
             labs.append(f"{h} {s0}시  (변수 약 100만)")
             out.append((k, "crashed"))
             continue
@@ -1121,27 +1180,29 @@ def fig_gurobi_time(plt):
         for x0, wdt, c in [(0, pre, "#c9c8c3"), (pre, build, "#8fd6bc"), (pre + build, ps, C_GRB)]:
             ax.barh(i, wdt, left=x0, color=c, height=0.62, edgecolor="white", lw=1)
         if t1:
-            ax.scatter([t1], [i], marker="D", s=30, color=C_INK, zorder=5)
+            ax.scatter([t1], [i], marker="D", s=36, color=C_INK, zorder=5)
         labs.append(f"{h} {s0}시  ({r['n_vars'] / 1e3:,.0f}k 변수, {r['n_constrs'] / 1e6:.1f}M 제약)")
         out.append((k, round(pre, 1), round(build, 1), round(ps, 1), t1, r.get("max_rss_gb"), r.get("root_lp"), r.get("best"), r.get("bound")))
-    ax.set_yticks(range(len(keys)), labs, fontsize=8)
+    ax.set_yticks(range(len(keys)), labs)
     ax.invert_yaxis()
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     for T in (60, 300):
         ax.axvline(T, color=C_BAD, lw=1.2, ls="--")
-        ax.text(T + 8, len(keys) - 0.45, f"{T}초", fontsize=8, color=C_BAD, va="top")
+        ax.text(T + 8, -0.42, f"{T}초", fontsize=9.5, color=C_BAD, va="bottom")
+    ax.set_ylim(len(keys) - 0.5, -0.95)
     hs = [Patch(color="#c9c8c3", label="네트워크 + 탐욕 시작해"), Patch(color="#8fd6bc", label="모형 구성 (파이썬 → Gurobi)"),
           Patch(color=C_GRB, label="Gurobi 전처리 (presolve)"),
           Line2D([], [], marker="D", ls="", color=C_INK, label="갭 1% 안의 해가 처음 나온 시각")]
-    ax.legend(handles=hs, fontsize=8, loc="upper center", bbox_to_anchor=(0.4, -0.13), ncol=4)
+    fig.legend(handles=hs, loc="lower center", bbox_to_anchor=(0.5, 0.2 / 5.2), ncol=2, columnspacing=2.0)
     ax.set_xlim(0, 1300)
     ax.set_xlabel("벽시계 시간 (초)")
-    ax.set_title("주 문제 9개에서 Gurobi가 탐색을 시작하기 전까지 쓰는 시간 (E17, 8스레드)", loc="left", fontsize=11)
-    fig.text(0.01, 0.01, "자료: experiments/results/E17. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한, 메모리 50GB 세션.",
-             fontsize=8, color=C_MUTED)
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(OUT / "_gurobi_time.png", dpi=170)
+    fig.text(0.55 / 8, 1 - 0.22 / 5.2, "주 문제 9개에서 Gurobi가 탐색을 시작하기 전까지 쓰는 시간 (E17, 8스레드)", fontsize=12,
+             color=C_INK, va="center")
+    fig.text(0.01, 0.012, "자료: experiments/results/E17. 클리크 모형, 탐욕 시작해, MIPFocus=1, 1200초 제한, 메모리 50GB 세션.",
+             fontsize=9, color=C_MUTED)
+    margins(fig, 2.6, 0.15, 0.45, 1.35)
+    fig.savefig(OUT / "_gurobi_time.png", dpi=250)
     plt.close(fig)
     for o in out:
         print("b3", o)
@@ -1153,16 +1214,17 @@ def fig_gurobi_combo():
     a = Image.open(OUT / "_curve.png").convert("RGB")
     b = Image.open(OUT / "_gurobi_time.png").convert("RGB")
     w = max(a.width, b.width)
-    out = Image.new("RGB", (w, a.height + b.height + 40), "white")
+    gap = 50  # 두 그림 모두 폭 8인치 · 250dpi라 같은 폭 (2000px)
+    out = Image.new("RGB", (w, a.height + b.height + gap), "white")
     out.paste(a, ((w - a.width) // 2, 0))
-    out.paste(b, ((w - b.width) // 2, a.height + 40))
+    out.paste(b, ((w - b.width) // 2, a.height + gap))
     d = ImageDraw.Draw(out)
     try:
-        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/AppleGothic.ttf", 34)
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/AppleGothic.ttf", 44)  # 250dpi에서 약 12.5pt
     except OSError:
         font = ImageFont.load_default()
-    d.text((8, 4), "(가)", fill=C_INK, font=font)
-    d.text((8, a.height + 44), "(나)", fill=C_INK, font=font)
+    d.text((14, 32), "(가)", fill=C_INK, font=font, anchor="lm")
+    d.text((14, a.height + gap + 32), "(나)", fill=C_INK, font=font, anchor="lm")
     out.save(OUT / "fig13_gurobi.png")
     (OUT / "_curve.png").unlink()
     (OUT / "_gurobi_time.png").unlink()

@@ -48,6 +48,7 @@ def trim_gif(path: Path) -> bool:
     union = None
     for fr in ImageSequence.Iterator(im):
         rgb = fr.convert("RGB")
+        rgb.info = {}
         frames.append(rgb)
         durs.append(fr.info.get("duration", 100))
         b = bbox(rgb)
@@ -58,9 +59,20 @@ def trim_gif(path: Path) -> bool:
     box = padded(union, im.size)
     if box == (0, 0, im.size[0], im.size[1]):
         return False
+    # 여백이 조금뿐이면 다시 인코딩하지 않는다 (다시 저장하면 그림 스크립트가 줄여 둔 GIF 크기가 몇 배로 커진다)
+    if (im.size[0] - (box[2] - box[0])) + (im.size[1] - (box[3] - box[1])) < 60:
+        return False
     loop = im.info.get("loop", 0)
-    pal = [f.crop(box).quantize(colors=96, method=Image.Quantize.MEDIANCUT) for f in frames]
-    pal[0].save(path, save_all=True, append_images=pal[1:], duration=durs, loop=loop, optimize=True)
+    crops = [f.crop(box) for f in frames]
+    # 모든 장면이 마지막 장면의 팔레트 하나를 같이 쓴다 (장면마다 따로 양자화하면 색이 흔들리고 파일이 커진다)
+    ref = crops[-1].quantize(colors=128, method=Image.Quantize.MEDIANCUT)
+    pal = [c.quantize(palette=ref, dither=Image.Dither.NONE) for c in crops]
+    for q in pal:
+        q.info.pop("transparency", None)  # 원본 GIF의 투명색 설정이 튜플로 남아 저장이 깨지는 것을 막는다
+    tmp = path.with_suffix(".tmp.gif")
+    pal[0].save(tmp, save_all=True, append_images=pal[1:], duration=durs, loop=loop, optimize=False)
+    Image.open(tmp).verify()  # 깨진 파일로 원본을 덮지 않는다
+    tmp.replace(path)
     return True
 
 
