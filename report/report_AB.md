@@ -6,7 +6,7 @@ kind: "최적화 수업 프로젝트 보고서"
 course: "최적화응용"
 author: "서정우"
 student-id: "20222828"
-date: "2026년 11월 27일"
+date: "2026년 11월 28일"
 ---
 
 ## 요약 {.no-toc .summary}
