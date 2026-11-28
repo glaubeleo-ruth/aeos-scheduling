@@ -193,8 +193,17 @@ def fig_search(plt):
         # 아래 오른쪽: 지금 값과 범례
         fig.text(0.61, 0.285, f"상한 {ub[k]:,.0f}\n가능해 {lb[k]:,.0f}\n차이 {100 * (ub[k] - lb[k]) / ub[k]:.2f}%",
                  fontsize=14, color=C_INK, va="top", linespacing=1.55)
-        fig.text(0.61, 0.165, "□ 이번 반복의 DP가 고른 노드\n    (요청 중복·궤도 초과 허용)\n● 녹색, 크기 = DP 해들의 평균\n● 파랑 = 지금까지의 최선 가능해",
-                 fontsize=11, color=C_MUTED, va="top", linespacing=1.6)
+        from matplotlib.lines import Line2D
+        handles = [
+            Line2D([], [], ls="", marker="o", ms=5, color="#d4d3ce", label="촬영 기회 (노드, 10초 간격)"),
+            Line2D([], [], ls="", marker="s", ms=9, mfc="none", mec=C_ALNS, mew=1.8,
+                   label="이번 반복의 DP가 고른 노드\n(요청 중복·궤도 초과 허용)"),
+            Line2D([], [], ls="", marker="o", ms=12, color=C_OK, alpha=0.45, mew=0,
+                   label="DP 해들의 평균 (클수록 자주 뽑힘)"),
+            Line2D([], [], color=C_LRDP, lw=2.0, marker="o", ms=6, mec="white", label="지금까지의 최선 가능해"),
+        ]
+        fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.6, 0.18), frameon=False, fontsize=10.5,
+                   labelspacing=0.9, handletextpad=0.6, borderaxespad=0)
         fig.text(0.02, 0.972, "LR-DP의 탐색 과정: 가격을 고칠 때마다 DP 해가 흔들리고, 그 평균이 하나의 경로로 모인다",
                  fontsize=13.5, color=C_INK, va="center")
         fig.text(0.02, 0.008, "24시간 0시 인스턴스, LR-DP 1스레드 60초 (맥북에서 기록, 그림용). 기준 상한은 E17의 14,785.",
@@ -222,7 +231,7 @@ def fig_bounds(plt):
     fig = plt.figure(figsize=(8.4, 8.4))
     gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1], hspace=0.45, wspace=0.34, left=0.1, right=0.98, top=0.95, bottom=0.12)
     a = fig.add_subplot(gs[0, :])
-    _gap_axis(a, its, z["ub"], z["lb"], ref_ub, L=z["L"], fs=11)
+    _gap_axis(a, its, z["ub"], z["lb"], ref_ub, fs=11)  # 이번 반복의 L은 이 실행에서 매번 새 상한이라 (차이 최대 0.04%) 상한과 겹친다
     a.set_xlim(0, its[-1] + 1)
     a.set_xlabel("반복", fontsize=11)
     a.legend(fontsize=10, loc="upper right")
