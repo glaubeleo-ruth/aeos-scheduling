@@ -259,9 +259,32 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
     import matplotlib.lines as mlines
     from PIL import Image
 
+    from matplotlib.path import Path as MPath
+
     D = plans_data()
     lat, lon, pri, last_end, step, track = D["lat"], D["lon"], D["pri"], D["last_end"], D["step"], D["track"]
     names = ["단순 규칙 (탐욕)", "LR-DP (제안 해법, 60초)"]
+    HALF_ORBIT = 2850.0  # 한 바퀴 약 95분의 절반 (위성 16대의 주기는 93~102분)
+    VIEW_KM = 2300.0  # 볼 수 있는 대략의 범위: 찍은 순간 위성 아래 지점과 목표 사이 거리의 95% 분위 (두 계획 모두 약 2,300km)
+
+    def view_circle(la0, lo0, n=72):
+        """위성 바로 아래 지점에서 VIEW_KM 떨어진 점들 (지도 위 원). 날짜변경선에서 끊는다."""
+        d = VIEW_KM / 6371.0
+        b = np.linspace(0, 2 * np.pi, n)
+        p1, l1 = np.radians(la0), np.radians(lo0)
+        p2 = np.arcsin(np.sin(p1) * np.cos(d) + np.cos(p1) * np.sin(d) * np.cos(b))
+        l2 = l1 + np.arctan2(np.sin(b) * np.sin(d) * np.cos(p1), np.cos(d) - np.sin(p1) * np.sin(p2))
+        la2, lo2 = np.degrees(p2), (np.degrees(l2) + 180) % 360 - 180
+        lo2[np.where(np.abs(np.diff(lo2)) > 180)[0]] = np.nan
+        return lo2, la2
+
+    # 위성 모양 표식: 가운데 몸체와 양옆 태양 전지판
+    rect = lambda x0, x1, y0, y1: [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]  # noqa: E731
+    verts, codes = [], []
+    for r_ in (rect(-1.0, -0.38, -0.22, 0.22), rect(-0.3, 0.3, -0.36, 0.36), rect(0.38, 1.0, -0.22, 0.22)):
+        verts += r_
+        codes += [MPath.MOVETO] + [MPath.LINETO] * 3 + [MPath.CLOSEPOLY]
+    SAT_MARKER = MPath(verts, codes)
     cols = [C_GREEDY, C_LRDP]
     final = []
     for _, S in D["plans"]:
@@ -272,7 +295,7 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
     grid = np.arange(0.0, 86400.0 + 1, 300.0)
     lost = [np.array([pri[~f_ & (last_end <= g)].sum() for g in grid]) for f_ in final]
     pc = ccrs.PlateCarree()
-    FW, FH, GIF_DPI = 8.125, 9.8, 160
+    FW, FH, GIF_DPI = 8.125, 9.8, 130
     fig = plt.figure(figsize=(FW, FH), dpi=GIF_DPI)
     maps = []
     for k in range(2):
@@ -284,7 +307,7 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
         m.spines["geo"].set_edgecolor("#c9c8c3")
         m.text(0.0, 1.03, names[k], transform=m.transAxes, fontsize=12, color=cols[k], ha="left", va="bottom")
         maps.append(m)
-    c = fig.add_axes([0.09, 0.07, 0.6, 0.12])
+    c = fig.add_axes([0.09, 0.07, 0.55, 0.12])
     for k in range(2):
         c.plot(grid / 3600, lost[k], color=cols[k], lw=2.0, label=names[k])
     c.set_xlim(0, 24)
@@ -298,10 +321,13 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
                mlines.Line2D([], [], ls="", marker="o", ms=5, color=C_LRDP, label="찍은 요청 (크기 = 우선순위)"),
                mlines.Line2D([], [], ls="", marker="x", ms=7, mew=1.8, color=C_BAD,
                              label=f"놓친 요청 (우선순위 {miss_p} 이상,\n마지막 기회가 지남)"),
-               mlines.Line2D([], [], ls="", marker="o", ms=6, color=C_INK, mec="white", label="위성 16대 (꼬리 = 지난 10분)"),
+               mlines.Line2D([], [], ls="-", lw=0.8, color="#b9b8b3", marker=SAT_MARKER, ms=13, mfc=C_INK, mec="white",
+                             label="위성 16대와 한 바퀴 궤적"),
+               mlines.Line2D([], [], ls="", marker="o", ms=11, mfc="none", mec=C_LRDP, alpha=0.6,
+                             label="지금 볼 수 있는 범위\n(반경 약 2,300km)"),
                mlines.Line2D([], [], color=C_ALNS, lw=1.4, label="지난 15분의 촬영 (위성 → 목표)")]
-    fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.72, 0.045), frameon=False, fontsize=8.8,
-               labelspacing=0.75, handletextpad=0.4)
+    fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.675, 0.04), frameon=False, fontsize=8.8,
+               labelspacing=0.55, handletextpad=0.5)
     fig.text(0.012, 0.984, "같은 위성 16대, 같은 하루: 무엇을 찍을지에 따라 결과가 갈린다", fontsize=13.5, color=C_INK, va="center")
     fig.text(0.012, 0.012, "자료: EOS-Bench 24h 0시 인스턴스 (요청 2,783건, 위성 16대). 위성 위치는 파일의 궤도 요소로 계산. "
              "탐욕은 정렬 기준 4종 중 가장 좋은 해.", fontsize=8.3, color=C_MUTED)
@@ -340,12 +366,19 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
                     sy += [sla, lat[int(kk)], np.nan]
             dyn += m.plot(sx, sy, color=C_ALNS, lw=0.8, alpha=0.6, transform=pc, zorder=4)
             for sat, (la, lo) in track.items():
+                # 지금 바퀴의 지상 궤적 (앞뒤 반 바퀴씩): 위성이 지구를 감아 도는 길
+                j_a, j_b = max(0, kt - int(HALF_ORBIT / step)), min(len(lo) - 1, kt + int(HALF_ORBIT / step))
+                gl, gn = lo[j_a:j_b + 1].copy(), la[j_a:j_b + 1].copy()
+                gl[np.where(np.abs(np.diff(gl)) > 180)[0]] = np.nan
+                dyn += m.plot(gl, gn, color=C_INK, lw=0.6, alpha=0.22, transform=pc, zorder=4)
                 j0 = max(0, kt - int(600 / step))
                 tl, tn = lo[j0:kt + 1].copy(), la[j0:kt + 1].copy()
                 tl[np.where(np.abs(np.diff(tl)) > 180)[0]] = np.nan
-                dyn += m.plot(tl, tn, color=C_INK, lw=0.9, alpha=0.5, transform=pc, zorder=5)
-            dyn.append(m.scatter([track[s_][1][kt] for s_ in track], [track[s_][0][kt] for s_ in track], s=22,
-                                 color=C_INK, edgecolor="white", lw=0.7, transform=pc, zorder=7))
+                dyn += m.plot(tl, tn, color=C_INK, lw=1.1, alpha=0.55, transform=pc, zorder=5)
+                cl, cn = view_circle(la[kt], lo[kt])
+                dyn += m.plot(cl, cn, color=C_LRDP, lw=0.7, alpha=0.45, transform=pc, zorder=4)
+            dyn.append(m.scatter([track[s_][1][kt] for s_ in track], [track[s_][0][kt] for s_ in track], s=210,
+                                 marker=SAT_MARKER, color=C_INK, edgecolor="white", lw=0.4, transform=pc, zorder=7))
             dyn.append(m.text(1.0, 1.03, f"찍은 요청 {took.sum():,}   놓친 요청 {missed.sum()}   잃은 우선순위 합 {pri[gone].sum():,.0f}",
                               transform=m.transAxes, fontsize=10.5, color=C_INK, ha="right", va="bottom"))
         if fi == len(seq) - 1:
@@ -357,7 +390,7 @@ def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
         durs.append(2800 if fi == len(seq) - 1 else 130)
     plt.close(fig)
     hexrgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
-    save_gif(frames, durs, OUT / "fig3_plans.gif", keep=[hexrgb(C_BAD), hexrgb(C_ALNS), hexrgb(C_LRDP)])
+    save_gif(frames, durs, OUT / "fig3_plans.gif", keep=[hexrgb(C_BAD), hexrgb(C_ALNS), hexrgb(C_LRDP), hexrgb(C_GREEDY)])
     for k, (name, S) in enumerate(D["plans"]):
         print(names[k], "shots", len(S), "profit", pri[final[k]].sum(), f"missed p>={miss_p}",
               int((~final[k] & (pri >= miss_p)).sum()), "lost", pri[~final[k]].sum())
