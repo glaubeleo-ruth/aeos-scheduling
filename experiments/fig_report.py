@@ -483,6 +483,33 @@ def fig_why_map(plt, inst, sol, sat, seg):
     GIF_DPI = 160  # GIF 폭 약 1280px. 인쇄용 마지막 장면은 따로 250dpi로 저장
     sat_name = sat_label(inst.meta['satellites'][inst.meta['satellite_index'].index(sat)])
     all_t = times + [times[-1]] * 15
+    # 지도를 위성 진행 방향으로 돌렸으므로 지명과 북쪽 화살표를 넣는다. 지명은 원과 궤적에서 떨어진 가까운 자리에 둔다
+    import matplotlib.patheffects as pe
+    place_labels = []
+    for nm, la_, lo_ in (("한반도", 37.5, 127.8), ("일본", 34.5, 133.5), ("중국", 31.0, 116.0), ("대만", 23.7, 121.0),
+                         ("필리핀", 16.0, 121.0), ("오키나와", 26.4, 127.9), ("제주", 33.4, 126.5)):
+        X0, Y0 = to_xy(la_, lo_)
+        best_ = None
+        for dx in np.arange(-450, 451, 50):
+            for dy in np.arange(-450, 451, 50):
+                X_, Y_ = X0 + dx, Y0 + dy
+                if not (xmin + 150 < X_ < xmax - 150 and ymin + 80 < Y_ < ymax - 80):
+                    continue
+                clear = min(np.min(np.hypot(px - X_, py - Y_)), np.min(np.hypot(sx_all - X_, sy_all - Y_)) + 40)
+                score = clear - 0.25 * np.hypot(dx, dy)
+                if clear > 170 and (best_ is None or score > best_[0]):
+                    best_ = (score, X_, Y_)
+        if best_ is not None:
+            place_labels.append((nm, best_[1], best_[2]))
+    mid = len(la_s) // 2
+    c0 = np.array(to_xy(la_s[mid], lo_s[mid]), float)
+    nv = np.array(to_xy(la_s[mid] + 1.0, lo_s[mid]), float) - c0
+    nv /= np.linalg.norm(nv)
+    L_ = 0.06 * (xmax - xmin)
+    north_base = (xmax - 0.06 * (xmax - xmin), ymin + 0.14 * (ymax - ymin))
+    north_tip = (north_base[0] + nv[0] * L_, north_base[1] + nv[1] * L_)
+    north_lab = (north_base[0] + nv[0] * L_ * 1.45, north_base[1] + nv[1] * L_ * 1.45)
+    print("why map labels", [x[0] for x in place_labels], "north", np.round(nv, 2))
     for fi, t in enumerate(all_t):
         fig = plt.figure(figsize=(W_in, H_in), dpi=GIF_DPI)
         x_l = MAP_L / W_in
@@ -507,7 +534,15 @@ def fig_why_map(plt, inst, sol, sat, seg):
             for poly in land_polys:
                 ax.fill(poly[:, 0], poly[:, 1], color="#f3f2ec", ec="#9a9a9a", lw=0.5, zorder=1)
             ax.plot(sx_all, sy_all, color=C_LRDP, lw=1.0, alpha=0.35, zorder=2)
-            done = [x for x in shots if x[0] <= t]
+            for nm, X_, Y_ in place_labels:
+                ax.text(X_, Y_, nm, fontsize=9.5, color="#55544f", ha="center", va="center", zorder=9,
+                        path_effects=[pe.withStroke(linewidth=2.6, foreground="white")])
+            if li == 0:
+                ax.annotate("", xy=north_tip, xytext=north_base, arrowprops=dict(arrowstyle="-|>", color=C_INK, lw=1.4),
+                            zorder=9, annotation_clip=False)
+                ax.text(*north_lab, "북", fontsize=10, color=C_INK, ha="center", va="center", zorder=9,
+                        path_effects=[pe.withStroke(linewidth=2.6, foreground="white")])
+            done =[x for x in shots if x[0] <= t]
             taken = {x[2] for x in done}
             if len(done) > 1:
                 ax.plot([px[tasks.index(x[2])] for x in done], [py[tasks.index(x[2])] for x in done], color=colors[name],
@@ -967,6 +1002,79 @@ def fig_concept(plt):
     print("concept done")
 
 
+# ---------------------------------------------------------------- A.2 위성이 사진을 찍는 방식 (설명 그림)
+
+def fig_shooting(plt):
+    """처음 보는 사람을 위한 설명 그림: 위에서 내려다본 위성 한 번의 통과. 몸을 기울여 옆의 목표를 보고 (볼 수 있는 범위),
+    목표마다 볼 수 있는 시간이 짧고 (시간창), 다음 목표로 몸을 돌리는 데 시간이 들며 (그동안 지나친 목표는 놓침),
+    한 바퀴에 10장까지만 찍는다. 그래서 요청이 몰린 곳에서는 무엇을 찍을지 골라야 한다."""
+    from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Rectangle
+
+    fig, ax = plt.subplots(figsize=(8.2, 4.5))
+    ax.set_axis_off()
+    ax.set_xlim(-0.3, 10.3)
+    ax.set_ylim(-2.35, 1.95)
+    ax.set_aspect("equal")
+    # 땅과 볼 수 있는 범위
+    ax.add_patch(Rectangle((-0.3, -1.9), 10.6, 3.8, color="#f3f2ec", lw=0, zorder=0))
+    ax.add_patch(Rectangle((-0.3, -1.25), 10.6, 2.5, color=C_LRDP, alpha=0.07, lw=0, zorder=1))
+    for y in (-1.25, 1.25):
+        ax.plot([-0.3, 10.3], [y, y], color=C_LRDP, lw=0.8, ls=":", alpha=0.7, zorder=1)
+    ax.text(10.25, -1.32, "몸을 기울여 볼 수 있는 범위 (좌우·앞뒤 각 45°)", ha="right", va="top", fontsize=9.5, color=C_LRDP)
+    ax.plot([-0.3, 10.3], [0, 0], color=C_MUTED, lw=1.0, ls="--", zorder=2)
+    ax.text(-0.25, -0.12, "위성 바로 아래 지점이 지나는 길", ha="left", va="top", fontsize=9, color=C_MUTED)
+
+    def sat_icon(x, y=0.0, alpha=1.0):
+        ax.add_patch(Rectangle((x - 0.13, y - 0.11), 0.26, 0.22, color=C_INK, alpha=alpha, zorder=8))
+        for dy in (-0.42, 0.2):
+            ax.add_patch(Rectangle((x - 0.07, y + dy), 0.14, 0.22, color=C_LRDP, alpha=0.85 * alpha, zorder=8))
+
+    tg = {"A": (1.9, 0.75, 9), "B": (3.0, -0.95, 10), "C": (4.6, 0.35, 5), "D": (6.4, -0.6, 8), "E": (6.9, 0.85, 3),
+          "F": (8.7, -0.75, 9)}
+    shot = {"A": 1.2, "C": 4.0, "D": 5.9, "F": 8.4}  # 찍는 순간의 위성 위치
+    for k, (x, y, p_) in tg.items():
+        missed = k in ("B", "E")
+        col = C_BAD if k == "B" else ("#9a9a9a" if missed else C_ALNS)
+        ax.scatter([x], [y], s=430, color="white", edgecolor=col, lw=2.0, zorder=6)
+        ax.text(x, y, str(p_), ha="center", va="center", fontsize=11, color=col, zorder=7)
+        ax.text(x + 0.3, y + 0.2 if k != "E" else y + 0.28, f"요청 {k}", fontsize=9, color=C_INK, zorder=7)
+    for k, sx in shot.items():
+        x, y, _ = tg[k]
+        ax.plot([sx, x], [0, y], color=C_ALNS, lw=2.0, zorder=5)
+        sat_icon(sx, alpha=0.35)
+    sat_icon(9.7)
+    ax.add_patch(FancyArrowPatch((9.85, 0), (10.3, 0), arrowstyle="-|>", mutation_scale=14, color=C_INK, lw=1.5, zorder=8))
+    ax.text(9.7, 0.55, "지금 위성\n(초속 약 7km)", ha="center", va="bottom", fontsize=9, color=C_INK)
+    # A를 찍은 뒤 B 쪽으로 몸을 돌리는 동안 B를 지나친다
+    ax.add_patch(FancyArrowPatch((1.35, 0.25), (2.95, 0.22), connectionstyle="arc3,rad=-0.45", arrowstyle="-|>",
+                                 mutation_scale=11, color=C_BAD, lw=1.4, ls="--", zorder=6))
+    ax.annotate("A를 찍고 반대쪽 B로 몸을 돌리는 데 약 40초.\n그동안 280km를 지나 B를 놓친다 (자세 전환 시간)",
+                (3.0, -0.95), xytext=(0.0, -2.2), fontsize=9.5, color=C_BAD, va="center",
+                arrowprops=dict(arrowstyle="-", color=C_BAD, lw=0.8))
+    # 시간창: 위성이 이 구간에 있을 때만 D를 볼 수 있다
+    ax.annotate("", xy=(7.6, -1.6), xytext=(5.2, -1.6), arrowprops=dict(arrowstyle="<->", color=C_GRB, lw=1.4))
+    ax.text(6.4, -1.75, "D의 시간창: 위성이 이 구간을 지나는 몇 분 동안만 D를 볼 수 있다", ha="center", va="top", fontsize=9.5,
+            color=C_GRB)
+    ax.plot([6.4, 6.4], [-0.8, -1.55], color=C_GRB, lw=0.8, ls=":")
+    # 한 바퀴 10장
+    bx, by = 0.0, 1.45
+    ax.text(bx, by + 0.12, "이번 바퀴에 남은 장수 (전력 때문에 한 바퀴 10장)", fontsize=9.5, color=C_INK, va="bottom")
+    for i in range(10):
+        used = i < 4
+        ax.add_patch(FancyBboxPatch((bx + 4.3 + i * 0.33, by + 0.05), 0.26, 0.22, boxstyle="round,pad=0.01",
+                                    color=C_ALNS if used else "white", ec=C_ALNS, lw=1.0, zorder=8))
+    ax.text(bx + 4.3 + 10 * 0.33 + 0.1, by + 0.16, "4장 사용", fontsize=9.5, color=C_ALNS, va="center")
+    ax.text(7.28, 0.78, "← 장수를 아끼려고 버림", ha="left", va="center", fontsize=9, color="#7a7a7a")
+    fig.text(0.012, 0.975, "위성이 사진을 찍는 방식: 위에서 내려다본 한 번의 통과", fontsize=12.5, color=C_INK, va="top")
+    fig.text(0.012, 0.012, "원 안의 숫자 = 우선순위 (클수록 중요). 주황 선 = 찍은 순간 위성이 목표를 보는 방향, 흐린 위성 = 그때 위성의 위치.\n"
+             "요청이 몰린 곳을 지날 때는 다 찍을 수 없어서, 무엇을 어느 위성이 언제 찍을지 골라야 한다. 이것을 위성 16대가 하루 내내 한다.",
+             fontsize=9, color=C_MUTED, linespacing=1.5)
+    margins(fig, 0.1, 0.1, 0.45, 0.55)
+    fig.savefig(OUT / "fig0_shooting.png", dpi=250)
+    plt.close(fig)
+    print("shooting done")
+
+
 # ---------------------------------------------------------------- B.1 요청 특성
 
 def fig_requests(plt, inst):
@@ -1248,6 +1356,9 @@ def cmd_figures(args):
         sat, seg, shots = pick_pass(inst, sol)
         fig_why_map(plt, inst, sol, sat, seg)
         return
+    if args.only == "shooting":
+        fig_shooting(plt)
+        return
     if args.only in (None, "a", "concept"):
         fig_concept(plt)
     if args.only in (None, "a"):
@@ -1268,7 +1379,7 @@ def main():
     s.add_argument("--time-limit", type=float, default=60.0)
     s.add_argument("--threads", type=int, default=8)
     f = sub.add_parser("figures")
-    f.add_argument("--only", choices=["a", "b", "concept", "why", "context"])
+    f.add_argument("--only", choices=["a", "b", "concept", "why", "context", "shooting"])
     args = ap.parse_args()
     {"solve": cmd_solve, "figures": cmd_figures}[args.cmd](args)
 
