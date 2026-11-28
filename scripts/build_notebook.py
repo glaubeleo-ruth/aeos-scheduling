@@ -262,10 +262,11 @@ NOTEBOOK_TEXT = [
     ("\nPDF 판에는 마지막 장면을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 시간창 장면을 싣는다.", ""),
     (" HTML 판은 애니메이션이고, PDF 판에는 마지막 반복을 싣는다.", ""),
+    (" HTML 판은 애니메이션이고, PDF 판에는 하루가 끝난 장면을 싣는다.", ""),
     ("탐색 과정 그림 (그림 11, 12)만 노트북에서 기록했다", "탐색 과정 그림 (그림 11, 12)만 맥북에서 기록했다"),
-    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 1, 3, 11은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
+    ("- 보고서는 `bash report/build.sh`로 만든다 (HTML과 PDF). HTML 판의 그림 1~3, 11은 애니메이션이고, PDF 판에는 그중 한 장면을 싣는다",
      "- 이 노트북은 보고서 원문 (`report/report_AB.md`)에서 `python scripts/build_notebook.py`로 만들고, `jupyter nbconvert`로 실행한 뒤 HTML로 바꾼다. "
-     "그림 1, 3, 11은 애니메이션이다"),
+     "그림 1~3, 11은 애니메이션이다"),
 ]
 
 def convert(md: str) -> str:
