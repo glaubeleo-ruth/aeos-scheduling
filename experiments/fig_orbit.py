@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "experiments"))
 
 import orbit  # noqa: E402
-from fig_report import (C_ALNS, C_GRID, C_INK, C_LRDP, C_MUTED, CACHE, OUT, coords, load_instance,  # noqa: E402
+from fig_report import (C_ALNS, C_BAD, C_GREEDY, C_GRID, C_INK, C_LRDP, C_MUTED, CACHE, OUT, coords, load_instance,  # noqa: E402
                         load_solution, sat_label, setup_mpl)
 
 START = datetime(2025, 11, 18, 12, 0, 0, tzinfo=timezone.utc)  # 24시간 0시 인스턴스의 시작
@@ -210,6 +210,157 @@ def save_gif(frames, durs, path, colors=96, keep=()):
         out.append(im)
     out[0].save(path, save_all=True, append_images=out[1:], duration=durs, loop=0, optimize=False, disposal=1,
                 transparency=T)
+
+# ---------------------------------------------------------------- 그림 2: 두 계획으로 본 하루 (위성 16대 타임랩스)
+
+def plans_data():
+    """그림 2에 쓰는 자료: 요청 위치·우선순위, 두 계획 (탐욕 4종 중 최선, LR-DP 60초)의 촬영, 위성 16대의 지상 위치."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from regen_windows import SatTrack
+    from aeos.greedy import KEYS, greedy_schedule
+    from aeos.instance import local_time, satellite_of
+
+    inst = load_instance()
+    _, lr = load_solution(inst)
+    greedy = max((greedy_schedule(inst, k) for k in KEYS), key=lambda s: s.profit).solution()
+    xy = coords()
+    tasks = inst.tasks
+    k_of = {t.id: k for k, t in enumerate(tasks)}
+    lat = np.array([xy[t.id][0] for t in tasks])
+    lon = np.array([xy[t.id][1] for t in tasks])
+    pri = np.array([t.priority for t in tasks])
+    last_end = np.array([max(local_time(w, w.end) for w in t.windows) for t in tasks])  # 마지막 기회가 지나는 시각
+
+    def shots(sol):
+        out = [(local_time(inst.task(o.task_id).windows[o.window], o.start), k_of[o.task_id],
+                satellite_of(inst.task(o.task_id).windows[o.window])) for o in sol.observations]
+        return np.array(sorted(out))
+
+    sats = raw()["satellites"]
+    ids = sorted({satellite_of(w) for t in tasks for w in t.windows})
+    step = 20.0
+    secs = np.arange(0.0, 86400.0 + step, step)
+    mats = orbit.eci_to_ecef_matrices(START, secs)
+    track = {}
+    for s in ids:
+        la, lo, _ = orbit.ecef_to_latlon(SatTrack(sats[s], mats, secs).r_ecef)
+        track[s] = (la, lo)
+    return dict(lat=lat, lon=lon, pri=pri, last_end=last_end, step=step, track=track,
+                plans=[("단순 규칙 (탐욕, 우선순위 순으로 넣을 수 있는 자리에)", shots(greedy)),
+                       ("LR-DP (제안 해법, 60초)", shots(lr))])
+
+
+def fig_plans_anim(plt, frame_s=900.0, hold=14, miss_p=3):
+    """같은 위성 16대가 같은 하루를 두 계획으로 찍을 때. 위성이 돌며 요청을 찍고 (파랑), 우선순위 miss_p 이상인 요청을
+    마지막 기회가 지나도록 못 찍으면 빨간 ×로 남는다. 아래 곡선은 기회가 지난 요청의 우선순위 합 (잃은 값)이 쌓이는 모습.
+    궤도당 10장이라는 병목에서 무엇을 찍느냐가 둘을 가른다."""
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+    import matplotlib.lines as mlines
+    from PIL import Image
+
+    D = plans_data()
+    lat, lon, pri, last_end, step, track = D["lat"], D["lon"], D["pri"], D["last_end"], D["step"], D["track"]
+    names = ["단순 규칙 (탐욕)", "LR-DP (제안 해법, 60초)"]
+    cols = [C_GREEDY, C_LRDP]
+    final = []
+    for _, S in D["plans"]:
+        f_ = np.zeros(len(pri), bool)
+        f_[S[:, 1].astype(int)] = True
+        final.append(f_)
+    # 잃은 값 곡선: 기회가 지난 시각마다 못 찍은 요청의 우선순위를 더한다
+    grid = np.arange(0.0, 86400.0 + 1, 300.0)
+    lost = [np.array([pri[~f_ & (last_end <= g)].sum() for g in grid]) for f_ in final]
+    pc = ccrs.PlateCarree()
+    FW, FH, GIF_DPI = 8.125, 9.8, 160
+    fig = plt.figure(figsize=(FW, FH), dpi=GIF_DPI)
+    maps = []
+    for k in range(2):
+        m = fig.add_axes([0.012, 0.58 - 0.35 * k, 0.976, 0.32], projection=pc)  # 지도 높이 = 폭 × 142/360
+        m.set_extent([-180, 180, -82, 60], crs=pc)
+        m.add_feature(cfeature.OCEAN.with_scale("110m"), facecolor="#eef2f6")
+        m.add_feature(cfeature.LAND.with_scale("110m"), facecolor="#f3f2ec")
+        m.add_feature(cfeature.COASTLINE.with_scale("110m"), linewidth=0.4, edgecolor="#a3a29e")
+        m.spines["geo"].set_edgecolor("#c9c8c3")
+        m.text(0.0, 1.03, names[k], transform=m.transAxes, fontsize=12, color=cols[k], ha="left", va="bottom")
+        maps.append(m)
+    c = fig.add_axes([0.09, 0.07, 0.6, 0.12])
+    for k in range(2):
+        c.plot(grid / 3600, lost[k], color=cols[k], lw=2.0, label=names[k])
+    c.set_xlim(0, 24)
+    c.set_xticks(range(0, 25, 3))
+    c.set_ylim(0, max(l[-1] for l in lost) * 1.12)
+    c.set_xlabel("경과 시간 (시간)", fontsize=9.5)
+    c.set_ylabel("잃은 우선순위 합", fontsize=9.5)
+    c.tick_params(labelsize=9)
+    c.set_title("기회가 지난 요청의 우선순위 합 (못 찍어 잃은 값)", loc="left", fontsize=10.5)
+    handles = [mlines.Line2D([], [], ls="", marker="o", ms=3.5, color="#c4c3be", label="아직 안 찍은 요청"),
+               mlines.Line2D([], [], ls="", marker="o", ms=5, color=C_LRDP, label="찍은 요청 (크기 = 우선순위)"),
+               mlines.Line2D([], [], ls="", marker="x", ms=7, mew=1.8, color=C_BAD,
+                             label=f"놓친 요청 (우선순위 {miss_p} 이상,\n마지막 기회가 지남)"),
+               mlines.Line2D([], [], ls="", marker="o", ms=6, color=C_INK, mec="white", label="위성 16대 (꼬리 = 지난 10분)"),
+               mlines.Line2D([], [], color=C_ALNS, lw=1.4, label="지난 15분의 촬영 (위성 → 목표)")]
+    fig.legend(handles=handles, loc="lower left", bbox_to_anchor=(0.72, 0.045), frameon=False, fontsize=8.8,
+               labelspacing=0.75, handletextpad=0.4)
+    fig.text(0.012, 0.984, "같은 위성 16대, 같은 하루: 무엇을 찍을지에 따라 결과가 갈린다", fontsize=13.5, color=C_INK, va="center")
+    fig.text(0.012, 0.012, "자료: EOS-Bench 24h 0시 인스턴스 (요청 2,783건, 위성 16대). 위성 위치는 파일의 궤도 요소로 계산. "
+             "탐욕은 정렬 기준 4종 중 가장 좋은 해.", fontsize=8.3, color=C_MUTED)
+    times = list(np.arange(0.0, 86400.0 + 1, frame_s))
+    seq = times + [times[-1]] * hold
+    frames, durs, dyn = [], [], []
+    t_kst0 = START.astimezone(KST)
+    for fi, t in enumerate(seq):
+        for art in dyn:
+            art.remove()
+        dyn = []
+        kt = int(round(t / step))
+        when = t_kst0 + timedelta(seconds=float(t))
+        dyn.append(fig.text(0.012, 0.962, f"{when.month}월 {when.day}일 {when:%H:%M} (한국 시각), 시작 후 {t / 3600:.1f}시간",
+                            fontsize=11, color=C_MUTED, va="center"))
+        dyn += c.plot([t / 3600] * 2, c.get_ylim(), color=C_MUTED, lw=1.0, ls="--")
+        for k, (m, (_, S)) in enumerate(zip(maps, D["plans"])):
+            done = S[S[:, 0] <= t]
+            took = np.zeros(len(pri), bool)
+            took[done[:, 1].astype(int)] = True
+            gone = ~final[k] & (last_end <= t)
+            missed = gone & (pri >= miss_p)
+            wait = ~took & ~missed
+            dyn.append(m.scatter(lon[wait], lat[wait], s=2.2, color="#c4c3be", lw=0, transform=pc, zorder=2))
+            dyn.append(m.scatter(lon[took], lat[took], s=1.2 + 0.95 * pri[took], color=C_LRDP, alpha=0.8, lw=0,
+                                 transform=pc, zorder=3))
+            dyn.append(m.scatter(lon[missed], lat[missed], s=10 + 3.2 * pri[missed], marker="x", color=C_BAD, lw=1.5,
+                                 transform=pc, zorder=6))
+            recent = S[(S[:, 0] > t - frame_s) & (S[:, 0] <= t)]
+            sx, sy = [], []
+            for ts, kk, sat in recent:
+                j = int(round(ts / step))
+                sla, slo = track[int(sat)][0][j], track[int(sat)][1][j]
+                if abs(slo - lon[int(kk)]) < 90:
+                    sx += [slo, lon[int(kk)], np.nan]
+                    sy += [sla, lat[int(kk)], np.nan]
+            dyn += m.plot(sx, sy, color=C_ALNS, lw=0.8, alpha=0.6, transform=pc, zorder=4)
+            for sat, (la, lo) in track.items():
+                j0 = max(0, kt - int(600 / step))
+                tl, tn = lo[j0:kt + 1].copy(), la[j0:kt + 1].copy()
+                tl[np.where(np.abs(np.diff(tl)) > 180)[0]] = np.nan
+                dyn += m.plot(tl, tn, color=C_INK, lw=0.9, alpha=0.5, transform=pc, zorder=5)
+            dyn.append(m.scatter([track[s_][1][kt] for s_ in track], [track[s_][0][kt] for s_ in track], s=22,
+                                 color=C_INK, edgecolor="white", lw=0.7, transform=pc, zorder=7))
+            dyn.append(m.text(1.0, 1.03, f"찍은 요청 {took.sum():,}   놓친 요청 {missed.sum()}   잃은 우선순위 합 {pri[gone].sum():,.0f}",
+                              transform=m.transAxes, fontsize=10.5, color=C_INK, ha="right", va="bottom"))
+        if fi == len(seq) - 1:
+            fig.savefig(OUT / "fig3_plans.png", dpi=250)  # 인쇄용: 하루가 끝난 장면
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=GIF_DPI)
+        buf.seek(0)
+        frames.append(Image.open(buf).convert("RGB"))
+        durs.append(2800 if fi == len(seq) - 1 else 130)
+    plt.close(fig)
+    hexrgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
+    save_gif(frames, durs, OUT / "fig3_plans.gif", keep=[hexrgb(C_BAD), hexrgb(C_ALNS), hexrgb(C_LRDP)])
+    for k, (name, S) in enumerate(D["plans"]):
+        print(names[k], "shots", len(S), "profit", pri[final[k]].sum(), f"missed p>={miss_p}",
+              int((~final[k] & (pri >= miss_p)).sum()), "lost", pri[~final[k]].sum())
 
 # ---------------------------------------------------------------- 데이터셋 구성
 
@@ -427,6 +578,9 @@ def cmd_figures(args):
     if args.only == "orbit":
         fig_orbit_anim(plt)
         return
+    if args.only == "plans":
+        fig_plans_anim(plt)
+        return
     fig_compose(plt)
     fig_data(plt)
 
@@ -435,7 +589,7 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("figures")
-    f.add_argument("--only", choices=["data", "orbit"])
+    f.add_argument("--only", choices=["data", "orbit", "plans"])
     args = ap.parse_args()
     {"figures": cmd_figures}[args.cmd](args)
 
