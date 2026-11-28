@@ -52,7 +52,8 @@ from aeos.gurobi_log import parse_file  # noqa: E402
 from aeos.instance import load_eosbench_multi, satellite_of  # noqa: E402
 from aeos.network import build_network  # noqa: E402
 
-DATA = ROOT / "data" / "processed"
+# AEOS_DATA: 다른 구간으로 잘라 낸 폴더를 쓸 때 (예: E20 확대 진단의 data/processed/e20_144_168). 안의 폴더 이름은 같다
+DATA = Path(os.environ.get("AEOS_DATA", ROOT / "data" / "processed")).resolve()
 POOL = [DATA / "output_s20" / f"Sats20_M1000_T7d_dist{i}.json" for i in (0, 1)]
 # 도시 요청 파일: AEOS_CITIES=fixed이면 scripts/regen_windows.py로 다시 만든 시간창 (E17)
 CITIES_DIR = "output_re_s20_fixed" if os.environ.get("AEOS_CITIES") == "fixed" else "output_re_s20"
