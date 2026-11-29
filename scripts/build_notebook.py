@@ -120,7 +120,31 @@ g["인스턴스"] = "24h " + g.start_h.astype(str) + "시"
 g["모형 만들기+전처리 (초)"] = g.model_build_s + g.presolve_s
 display(g.set_index("인스턴스")[["n_constrs", "모형 만들기+전처리 (초)", "first_incumbent_s", "max_rss_gb", "best", "bound", "mip_gap_pct"]]
         .rename(columns={"n_constrs": "제약 수", "first_incumbent_s": "첫 해 (초)", "max_rss_gb": "메모리 (GB)",
-                         "best": "1200초 해", "bound": "상한", "mip_gap_pct": "MIP 갭 (%)"}))'''],
+                         "best": "1200초 해", "bound": "상한", "mip_gap_pct": "MIP 갭 (%)"}))''',
+                                          r'''# Gurobi 로그에 찍힌 갭의 변화 (E17 gurobi_logs). 로그 시각에 모형 구성까지의 시간 (first_incumbent_s)을 더해 벽시계로 바꾼다
+import re
+LINE = re.compile(r"\s(\d+\.\d+|-)\s+(\d+\.\d+)\s+(\d+\.\d+)%\s+\S+\s+(\d+)s$")  # ... 최선해  상한  갭%  ...  시각s
+
+def log_gap(start_h):
+    f = RES / "E17" / "gurobi_logs" / f"24h_s{start_h}_S16_M3000_Px1_dt10_clique_start.log"
+    off = g.set_index("start_h").first_incumbent_s[start_h]
+    out = []
+    for line in open(f):
+        m = LINE.search(line)
+        if m:
+            out.append((int(m.group(4)) + off, float(m.group(1)), float(m.group(2)), float(m.group(3))))
+    return pd.DataFrame(out, columns=["시각 (초)", "최선해", "Gurobi 상한", "로그 갭 (%)"])
+
+summ = []
+for s in sorted(g.start_h):
+    L = log_gap(s)
+    below = L[L["로그 갭 (%)"] < 1].iloc[0]
+    summ.append({"인스턴스": f"24h {s}시", "첫 갭이 찍힌 시각 (초)": L.iloc[0]["시각 (초)"], "첫 갭 (%)": L.iloc[0]["로그 갭 (%)"],
+                 "1% 안에 든 시각 (초)": below["시각 (초)"], "끝의 갭 (%)": L.iloc[-1]["로그 갭 (%)"]})
+display(pd.DataFrame(summ).set_index("인스턴스").round(2))
+print("24h 0시 로그 (갭이 바뀐 줄만):")
+L0 = log_gap(0)
+display(L0[L0["로그 갭 (%)"].diff() != 0].round(2).set_index("시각 (초)"))'''],
     "C.2 전체 구조": [r'''# LR-DP 본체 (src/aeos/lrdp.py의 solve). 가격 반복 부분만 보인다
 from aeos import lrdp
 src = inspect.getsource(lrdp.solve).splitlines()
