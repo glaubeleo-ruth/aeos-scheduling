@@ -6,6 +6,10 @@ Sixteen imaging satellites, 2,783 photo requests in one day, room for only 2,470
 This project decides **which requests to photograph, with which satellite, and at what second**,
 so that the photos taken are worth as much as possible. It is a course project for Applied Optimization.
 
+![How the method works, in 20 seconds](figures/readme_idea.gif)
+
+*The core idea in 20 seconds: when two satellites want the same target, put a price on it, and the satellite with a better alternative switches. Orbits are illustrative.*
+
 ## The problem in one picture
 
 ![One satellite pass, three ways to choose](figures/fig2_why.png)
@@ -24,15 +28,8 @@ Why it is hard:
 The method, **LR-DP**, lets each satellite plan its own best sequence of photos, which is easy for one satellite.
 When two satellites want the same target, that target gets a temporary **price** that makes it less attractive.
 The satellite with a good alternative switches; the other keeps the target. This repeats, and the final schedule is built
-from the choices the satellites made most often. Every schedule is checked against all the rules by a separate checker.
-
-| Step | Satellite 1 (sees Seoul and Busan) | Satellite 2 (sees Seoul only) | Score |
-|---|---|---|---|
-| Both pick their best | Seoul (8 pts) | Seoul (8 pts) | Seoul counts once: **8** |
-| Seoul is contested: price 3 | Seoul now looks like 5, Busan still 6 | Seoul looks like 5 | |
-| Both pick again | **Busan** (6) | **Seoul** (8) | **14** |
-
-*A toy example: each satellite has time for one photo. The price only changes how satellites rank options; the final score uses the real priorities.*
+from the choices the satellites made most often (the animation at the top shows one round on a toy example).
+Every schedule is checked against all the rules by a separate checker.
 
 ## Results
 
