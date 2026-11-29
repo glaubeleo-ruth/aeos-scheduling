@@ -282,3 +282,133 @@
 
   onScroll();
 })();
+
+(function () {
+  const lab = document.querySelector("#city-lab");
+  if (!lab) return;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const original = lab.cloneNode(true);
+  let printCopy;
+  window.addEventListener("beforeprint", () => {
+    if (!lab.isConnected || printCopy) return;
+    printCopy = original.cloneNode(true);
+    lab.replaceWith(printCopy);
+  });
+  window.addEventListener("afterprint", () => {
+    if (printCopy) printCopy.replaceWith(lab);
+    printCopy = null;
+  });
+  const all = selector => [...lab.querySelectorAll(selector)];
+  const tracks = all(".pass-track");
+  const lengths = tracks.map(track => track.getTotalLength());
+  const sats = all(".pass-satellite"), beams = all(".pass-beams path");
+  const halos = all(".view-halo"), rows = all(".pass-row");
+  const cards = all(".city-demo > div"), caption = lab.querySelector(".pass-caption");
+  const shots = [3.9, 10.2, 7.9];
+  const windows = [[1.9,5.8],[8.4,12],[5.7,10]];
+  const cities = [[250,109],[381,287]];
+  const body = sats[0].querySelector(".pointing-body");
+  const note = lab.querySelector(".attitude-note");
+  const bearing = (pos, city) => Math.atan2(city[1] - pos.y, city[0] - pos.x) * 180 / Math.PI;
+  const atTime = seconds => tracks[0].getPointAtLength(lengths[0] * seconds / 12);
+  const startAngle = bearing(atTime(4.9), cities[0]);
+  const endAngle = bearing(atTime(11.9), cities[1]);
+  const turnAngle = (endAngle - startAngle + 540) % 360 - 180;
+  function pointCamera(pos, t, revised) {
+    let angle = bearing(pos, cities[revised ? 1 : 0]);
+    let message = "서울을 향한다.";
+    if (revised) {
+      message = "부산을 먼저 겨냥해 10.2초에 촬영하는 계획이다.";
+    } else if (t >= 11.9) {
+      const progress = Math.min(1, (t - 11.9) / 3);
+      angle = bearing(pos, cities[1]) + 17 * (1 - progress) ** 2 * Math.cos(progress * Math.PI * 5);
+      message = t >= 14.9 ? "14.9초 · 자세 안정 완료. 부산 시간창보다 2.9초 늦었다." :
+        t >= 12 ? "12초에 부산 시간창이 닫혔다. 카메라는 아직 안정되는 중이다." :
+        "부산 쪽으로 돌았다. 촬영 전 흔들림을 가라앉힌다.";
+    } else if (t >= 4.9) {
+      const progress = (t - 4.9) / 7;
+      angle = startAngle + (turnAngle + 17) * progress * progress * (3 - 2 * progress);
+      message = "서울 촬영을 마치고 부산 쪽으로 몸체를 돌리는 중이다.";
+    } else if (t >= 3.9) {
+      message = "서울 촬영 중 · 1초 동안 방향을 유지한다.";
+    }
+    body.setAttribute("transform", "rotate(" + angle + ")");
+    note.hidden = false;
+    note.textContent = "위성 1 카메라(노란 화살표) · " + message;
+  }
+  const firstMark = rows[1].querySelector(".pass-shot").cloneNode(true);
+  firstMark.style.left = (shots[0] / 15 * 100) + "%";
+  rows[0].querySelector(".pass-lane").append(firstMark);
+  const firstLabel = document.createElement("small");
+  firstLabel.textContent = "촬영 3.9초";
+  rows[0].firstElementChild.append(firstLabel);
+  let elapsed = 0, last = null, frame = 0, visible = false, phase = -1;
+  function draw() {
+    // 두 통과가 끝날 때마다 같은 시간 동안 점수와 촬영 표식을 유지한다.
+    const passMs = 15000, holdMs = 4000, priceMs = 3000;
+    const secondStart = passMs + holdMs + priceMs;
+    const cycle = elapsed % (secondStart + passMs + holdMs);
+    const stage = cycle < passMs + holdMs ? 0 : cycle < secondStart ? 1 : 2;
+    const t = stage === 1 ? 15 : Math.min(15, (stage === 0 ? cycle : cycle - secondStart) / 1000);
+    const choices = [stage === 2 ? 1 : 0, 2];
+    if (phase !== stage) {
+      phase = stage;
+      cards.forEach((card,i) => card.classList.toggle("current-step", i === stage));
+      rows.slice(0,3).forEach((row,i) => {
+        const selected = choices.includes(i);
+        row.querySelector(".pass-shot").hidden = !selected;
+        row.querySelector("small").hidden = !selected;
+      });
+      caption.textContent = [
+        "① 서울 가격 0점 · 두 위성이 서울을 선택한다. 같은 요청은 한 번만 세므로 계획 점수는 8점이다.",
+        "② 서울 가격을 3점으로 올린다. 서울의 선택 점수는 8 − 3 = 5점으로 부산의 6점보다 낮아진다.",
+        "③ 같은 통과 구간을 다시 본다. 위성 1은 부산, 위성 2는 서울을 선택해 계획 점수는 14점이다."
+      ][stage];
+      lab.querySelector("#city-map-desc").textContent = caption.textContent;
+    }
+    lab.style.setProperty("--pass-now", (t / 15 * 100) + "%");
+    const inView = windows.map(([start,end]) => t >= start && t <= end);
+    halos[0].style.opacity = Number(inView[0] || inView[2]);
+    halos[1].style.opacity = Number(inView[1]);
+    tracks.forEach((track,i) => {
+      const pos = track.getPointAtLength(lengths[i] * Math.min(t, 12) / 12);
+      sats[i].setAttribute("transform", "translate(" + pos.x + " " + pos.y + ")");
+      if (i === 0) pointCamera(pos, t, stage === 2);
+      const row = choices[i], city = cities[row === 1 ? 1 : 0];
+      beams[i].setAttribute("d", inView[row] && !(i === 0 && stage !== 2 && t >= 4.9) ? "M" + pos.x + " " + pos.y + "L" + city.join(" ") : "");
+    });
+  }
+  function finish() {
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+    lab.replaceWith(original);
+  }
+  function tick(now) {
+    if (last !== null) elapsed += now - last;
+    last = now;
+    draw();
+    frame = requestAnimationFrame(tick);
+  }
+  function update() {
+    cancelAnimationFrame(frame);
+    last = null;
+    if (visible && !document.hidden && lab.isConnected) {
+      lab.classList.add("pass-running");
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; update(); });
+  if (motion.matches) { finish(); return; }
+  draw();
+  observer.observe(lab.querySelector(".city-map"));
+  document.addEventListener("visibilitychange", update);
+  motion.addEventListener("change", () => { if (motion.matches) finish(); });
+})();
+
+const ottawaCase = document.querySelector(".ottawa-case");
+if (ottawaCase && "IntersectionObserver" in window) {
+  const observer = new IntersectionObserver(([entry]) => {
+    ottawaCase.style.setProperty("--case-play", entry.isIntersecting ? "running" : "paused");
+  }, {threshold: 0.35});
+  observer.observe(ottawaCase);
+}

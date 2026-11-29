@@ -204,3 +204,85 @@ table, figure.fig, pre, details { max-width: 100%; }
   li { margin: 7px 0; }
   li > p { margin: 4px 0; }
 }
+
+.city-demo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 22px 0; }
+.city-demo > div { padding: 15px; border: 1px solid #c6d4d4; border-top: 3px solid #36716e; border-radius: 4px; }
+.city-demo strong { display: block; font-size: 1em; }
+.city-demo dl { margin: 12px 0; }
+.city-demo dt { color: #3d595b; font-size: .84em; font-weight: 700; }
+.city-demo dd { margin: 0 0 8px; font-size: .92em; }
+.city-demo p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid #d9e2e2; font-size: .9em; }
+@media (max-width: 720px) { .city-demo { grid-template-columns: 1fr; } }
+
+#city-lab { border: 1px solid #bad0cf; border-radius: 8px; padding: clamp(12px,3vw,24px); margin: 20px 0; }
+.city-map { display: block; width: 100%; max-height: 350px; margin: 16px auto 8px; background: #f1f6f7; border-radius: 6px; }
+.city-map text { font-size: 21px; font-weight: 650; }
+.city-names text { fill: #243c39; stroke: white; stroke-width: 4px; paint-order: stroke; }
+#city-lab small { color: #50605f; }
+
+.pass-chart { --label-width: 6.8em; margin: 18px 0; }
+.pass-axis { position: relative; margin: 8px 0 0 var(--label-width); height: 1.6em; font-size: inherit; }
+.pass-axis span { position: absolute; font-size: .8em; transform: translateX(-50%); }
+.pass-axis span:first-child { left: 0; transform: none; }
+.pass-axis span:nth-child(2) { left: 20%; }
+.pass-axis span:nth-child(3) { left: 40%; }
+.pass-axis span:nth-child(4) { left: 60%; }
+.pass-axis span:last-child { right: 0; transform: none; }
+.pass-row { display: grid; grid-template-columns: var(--label-width) 1fr; align-items: center; }
+.pass-row > span { font-size: .88em; }
+.pass-lane { position: relative; height: 28px; line-height: 28px; text-align: center; font-size: 13px; background: #f2f5f5; border-bottom: 1px solid white; }
+.pass-window { position: absolute; top: 7px; height: 14px; border-radius: 3px; }
+.pass-shot { position: absolute; transform: translateX(-50%); color: #253744; text-shadow: 0 0 2px white; z-index: 1; }
+
+.pass-row small { display:block; font-size:.85em; }
+.window-label { position:relative; display:block; line-height:18px; }
+.pass-lane { height:42px; }
+.pass-window { top:23px; }
+.pass-shot { top:16px; }
+
+.pass-running .current-step { background: #eff6f3; border-top-color: #14564e; }
+.pass-running .pass-lane::after { content: ""; position: absolute; top: 0; bottom: -1px; left: var(--pass-now); border-left: 2px solid #394545; }
+.pass-caption { min-height: 3em; }
+
+.pass-axis span:nth-child(5) { left: 80%; }
+.maneuver i { position: absolute; top: 23px; height: 14px; }
+.maneuver .exposure { left: 26%; width: 6.667%; background: #595e69; }
+.maneuver .turn { left: 32.667%; width: 46.666%; background: #795a9c; }
+.maneuver .settle { left: 79.333%; width: 20%; background: repeating-linear-gradient(135deg,#d9a851 0 4px,#f4ddb2 4px 8px); }
+.busan-end { position:absolute; right:20%; top:0; bottom:0; border-right:2px dashed #933c35; padding-right:3px; line-height:20px; }
+.maneuver-key span { white-space:nowrap; }
+
+.city-map .sea-labels text { fill: #375c69; font-size: 15px; font-weight: 500; letter-spacing: 2px; }
+.city-map .pass-satellite text { stroke: #fff; stroke-width: 3px; paint-order: stroke; }
+
+.city-map .sea-labels text { fill: #fff; stroke: #273f50; stroke-width: 3px; paint-order: stroke; }
+.city-map .pass-track, .city-map .pass-beams, .city-map .pass-satellite use { filter: drop-shadow(0 0 1.5px white); }
+
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .city-demo { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .city-demo, .pass-chart, figure.fig { break-inside: avoid; }
+  .pass-running .pass-lane::after, .attitude-note { display: none; }
+  .print-only.wide { max-height: 170mm; width: auto; }
+  .pass-chart .maneuver-key { font-size: 9pt; }
+}
+@media print {
+  h2 { break-before: auto; break-after: avoid; }
+  .print-toc { break-before: page; break-after: page; }
+  #fig-12 .print-only { max-height: 184mm; }
+}
+
+
+.day-totals img { width: 100%; height: auto; }
+.ottawa-case { margin: 22px 0; }
+ .ottawa-diagram {display:block; width:100%; background:#fafbf9; border-radius:8px;}
+.ottawa-diagram text {fill:#263b38;font-size:18px;}
+.ottawa-diagram .heading {font-size:21px;font-weight:700;}
+.ottawa-diagram .chip {font-size:17px;font-weight:700;}
+.ottawa-diagram .dest {font-size:11px;font-weight:650;}
+.ottawa-diagram .transfer-dot {opacity:0;}
+@media screen and (prefers-reduced-motion:no-preference){
+  .transfer-dot {animation:ottawa-transfer 2.4s var(--delay) both;animation-play-state:var(--case-play,paused);}
+  @keyframes ottawa-transfer {0%{opacity:0;transform:translateY(0)} 12%{opacity:1} 88%{opacity:1} 100%{opacity:0;transform:translateY(97px)}}
+}
+@media print {.ottawa-case {break-inside:avoid;}}
